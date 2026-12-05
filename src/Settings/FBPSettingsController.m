@@ -1228,33 +1228,9 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
         }];
     }
 
-    // Both versions are auto-detected, never hardcoded: Facebook's from the host
-    // app's Info.plist (its full FBAppVersion, falling back to the short version),
-    // ours from the control file (via the FBP_VERSION macro).
-    NSString *fbVersion =
-        [NSBundle.mainBundle objectForInfoDictionaryKey:@"FBAppVersion"]
-        ?: [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]
-        ?: @"—";
-    NSString *plusVersion = FBP_VERSION;
-    NSString *osVersion = [NSString stringWithFormat:@"%@ %@",
-                           UIDevice.currentDevice.systemName,
-                           UIDevice.currentDevice.systemVersion];
-
     _sections = @[
         categoryRows,
-        // One about card: who made it, where to reach it, and the versions and
-        // device a bug report needs.
-        @[
-            FBPInfoRow(FBPL(@"info.developer"), @"S. SHAJON", @"people", nil),
-            FBPInfoRow(FBPL(@"info.github"), [FBPUpdateChecker activeGitHubOwner], @"github",
-                       [FBPUpdateChecker githubRepoURL]),
-            FBPInfoRow(FBPL(@"info.fbPlusVersion"), plusVersion, @"logo", nil),
-            FBPInfoRow(FBPL(@"info.fbVersion"), fbVersion, @"facebook", nil),
-            FBPInfoRow(FBPL(@"info.iosVersion"), osVersion, @"gear", nil),
-            FBPInfoRow(FBPL(@"info.deviceName"), FBPDeviceDisplayName(), @"iphone", nil),
-        ],
-        // Several options only take effect on a fresh launch, so this sits right
-        // under the info cards as the one-tap way to force-close the app.
+        // Keep the restart action available for settings that require a fresh launch.
         @[
             FBPActionRow(kActionSuspend, FBPL(@"row.suspend.title"), FBPL(@"row.suspend.desc"),
                          @"power", NO),
