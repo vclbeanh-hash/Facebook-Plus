@@ -1331,54 +1331,92 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
         if (![seen containsObject:v]) LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
     }
 }
-static UIImage *LEMPetalImage(void) {
-    static UIImage *image;
+// Five notched petals, a pale center and subtle stamens; not a heart silhouette.
+static UIImage *LEMSakuraParticle(NSInteger style) {
+    static NSArray<UIImage *> *images;
     static dispatch_once_t once;
     dispatch_once(&once,^{
-        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(15,19)];
-        image=[r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){
-            UIBezierPath *p=[UIBezierPath bezierPath];
-            [p moveToPoint:CGPointMake(7.5,18)];
-            [p addCurveToPoint:CGPointMake(2,3) controlPoint1:CGPointMake(-1,12) controlPoint2:CGPointMake(-1,6)];
-            [p addQuadCurveToPoint:CGPointMake(7,5) controlPoint:CGPointMake(5,0)];
-            [p addQuadCurveToPoint:CGPointMake(13,2) controlPoint:CGPointMake(12,0)];
-            [p addCurveToPoint:CGPointMake(7.5,18) controlPoint1:CGPointMake(18,8) controlPoint2:CGPointMake(13,15)];
-            [p closePath]; [[UIColor colorWithRed:1 green:0.72 blue:0.82 alpha:0.85] setFill]; [p fill];
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32,32)];
+        UIImage *flower=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+            CGContextRef cg=ctx.CGContext;
+            CGContextTranslateCTM(cg,16,16);
+            for (NSUInteger i=0;i<5;i++) {
+                CGContextSaveGState(cg);
+                CGContextRotateCTM(cg,(CGFloat)i*6.283185307/5);
+                UIBezierPath *p=[UIBezierPath bezierPath];
+                [p moveToPoint:CGPointMake(0,0)];
+                [p addCurveToPoint:CGPointMake(-6.4,-10.2) controlPoint1:CGPointMake(-4.7,-1.8) controlPoint2:CGPointMake(-8,-6.8)];
+                [p addCurveToPoint:CGPointMake(-1.6,-14) controlPoint1:CGPointMake(-5.8,-13.5) controlPoint2:CGPointMake(-3.4,-15)];
+                [p addLineToPoint:CGPointMake(0,-12.2)];
+                [p addLineToPoint:CGPointMake(1.6,-14)];
+                [p addCurveToPoint:CGPointMake(6.4,-10.2) controlPoint1:CGPointMake(3.4,-15) controlPoint2:CGPointMake(5.8,-13.5)];
+                [p addCurveToPoint:CGPointZero controlPoint1:CGPointMake(8,-6.8) controlPoint2:CGPointMake(4.7,-1.8)];
+                [p closePath];
+                [[UIColor colorWithRed:1 green:0.76+(i%2)*0.08 blue:0.86+(i%2)*0.05 alpha:1] setFill]; [p fill];
+                [[UIColor colorWithRed:0.92 green:0.40 blue:0.60 alpha:0.72] setStroke]; p.lineWidth=0.45; [p stroke];
+                CGContextRestoreGState(cg);
+            }
+            [[UIColor colorWithRed:0.92 green:0.47 blue:0.65 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-2.1,-2.1,4.2,4.2)] fill];
+            for (NSUInteger i=0;i<7;i++) {
+                CGFloat theta=i*6.283185307/7;
+                CGFloat x=cos(theta)*3.1,y=sin(theta)*3.1;
+                [[UIColor colorWithRed:1 green:0.92 blue:0.68 alpha:1] setFill];
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x-0.55,y-0.55,1.1,1.1)] fill];
+            }
         }];
+        UIImage *petal=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){
+            UIBezierPath *p=[UIBezierPath bezierPath];
+            [p moveToPoint:CGPointMake(8,28)];
+            [p addCurveToPoint:CGPointMake(10,4) controlPoint1:CGPointMake(0,17) controlPoint2:CGPointMake(2,7)];
+            [p addQuadCurveToPoint:CGPointMake(25,8) controlPoint:CGPointMake(21,0)];
+            [p addCurveToPoint:CGPointMake(8,28) controlPoint1:CGPointMake(31,19) controlPoint2:CGPointMake(17,27)];
+            [p closePath]; [[UIColor colorWithRed:1 green:0.75 blue:0.86 alpha:1] setFill]; [p fill];
+        }];
+        UIImage *heart=LEMRenderEmoji(@"🩷");
+        images=@[flower,petal,heart ?: flower];
     });
-    return image;
+    return images[MAX(0,MIN(2,style))];
 }
+static NSString *gLEMPetalSignature;
 static void LEMRemovePetals(void) {
-    [gLEMPetalOverlay removeFromSuperview]; gLEMPetalOverlay=nil;
+    [gLEMPetalOverlay removeFromSuperview]; gLEMPetalOverlay=nil; gLEMPetalSignature=nil;
 }
 static void LEMShowPetals(UIWindow *window) {
-    if (gLEMPetalOverlay.superview==window && CGRectEqualToRect(gLEMPetalOverlay.frame,window.bounds)) return;
+    NSInteger style=MAX(0,MIN(3,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
+    NSInteger density=MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraDensity"]));
+    NSUInteger count=density==0?12:density==1?20:30;
+    NSString *signature=[NSString stringWithFormat:@"%ld/%lu",(long)style,(unsigned long)count];
+    if (gLEMPetalOverlay.superview==window && CGRectEqualToRect(gLEMPetalOverlay.frame,window.bounds) &&
+        [gLEMPetalSignature isEqualToString:signature]) return;
     LEMRemovePetals();
     UIView *overlay=[[UIView alloc] initWithFrame:window.bounds];
     overlay.accessibilityIdentifier=@"lem-sakura-petals";
     overlay.userInteractionEnabled=NO; overlay.accessibilityElementsHidden=YES; overlay.clipsToBounds=YES;
-    [window addSubview:overlay]; gLEMPetalOverlay=overlay;
+    [window addSubview:overlay]; gLEMPetalOverlay=overlay; gLEMPetalSignature=signature;
     CGFloat w=CGRectGetWidth(overlay.bounds), h=CGRectGetHeight(overlay.bounds);
     if (w<100 || h<100) {LEMRemovePetals(); return;}
-    for (NSUInteger i=0;i<6;i++) {
-        CGFloat scale=0.5+(i%3)*0.17;
-        UIImageView *petal=[[UIImageView alloc] initWithImage:LEMPetalImage()];
-        petal.frame=CGRectMake(0,-30,15*scale,19*scale); petal.alpha=0.52;
+    for (NSUInteger i=0;i<count;i++) {
+        NSInteger particleStyle=style==3?(i%3==0?1:0):style;
+        CGFloat size=11+(i%5)*2.5;
+        UIImageView *petal=[[UIImageView alloc] initWithImage:LEMSakuraParticle(particleStyle)];
+        petal.frame=CGRectMake(0,-40,size,size);
+        petal.alpha=0.66+(i%4)*0.07;
         [overlay addSubview:petal];
-        CGFloat x=18+(w-36)*(i+0.5)/6;
-        CGFloat drift=(i%2==0?1:-1)*(22+i*5);
+        CGFloat x=14+(w-28)*(i+0.5)/count;
+        CGFloat drift=(i%2==0?1:-1)*(22+(i%7)*6);
         CAKeyframeAnimation *fall=[CAKeyframeAnimation animationWithKeyPath:@"position"];
-        fall.values=@[[NSValue valueWithCGPoint:CGPointMake(x,-24)],
+        fall.values=@[[NSValue valueWithCGPoint:CGPointMake(x,-26)],
             [NSValue valueWithCGPoint:CGPointMake(x+drift,h*0.32)],
             [NSValue valueWithCGPoint:CGPointMake(x-drift*0.5,h*0.67)],
-            [NSValue valueWithCGPoint:CGPointMake(x+drift,h+25)]];
+            [NSValue valueWithCGPoint:CGPointMake(x+drift,h+26)]];
         fall.keyTimes=@[@0,@0.32,@0.67,@1]; fall.calculationMode=kCAAnimationCubic;
         CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         spin.fromValue=@0; spin.toValue=@((i%2==0?1:-1)*6.2831853);
         CAAnimationGroup *group=[CAAnimationGroup animation];
-        group.duration=13+i*1.7; fall.duration=group.duration; spin.duration=group.duration;
+        group.duration=10+(i%7)*1.35; fall.duration=group.duration; spin.duration=group.duration;
         group.animations=@[fall,spin]; group.repeatCount=HUGE_VALF;
-        group.beginTime=CACurrentMediaTime()-(i*2.5);
+        group.beginTime=[petal.layer convertTime:CACurrentMediaTime() fromLayer:nil]-(group.duration*((CGFloat)((i*7)%count)/count));
         [petal.layer addAnimation:group forKey:@"lem.sakura.fall"];
     }
 }
