@@ -335,11 +335,98 @@ static void FBPApplyTabBarGlass(UIView *bar) {
 
 // Comment glass: apply only to a recognizable presented comment controller.
 // Keep the content cells, editor, keyboard and touch routing intact.
+// Local decorative accessory only. Never alters Facebook's name, verified
+// state, attributed text, identity metadata or outgoing requests. A visible
+// LEM label accompanies every accessory, including checkmarks.
+static char kLEMProfileAccessory;
+static void LEMApplyProfileDecoration(UIViewController *controller) {
+    if (!controller.isViewLoaded || !controller.view.window) return;
+    UIView *root = controller.view;
+    UIView *accessory = objc_getAssociatedObject(root, &kLEMProfileAccessory);
+    NSString *className = NSStringFromClass(controller.class).lowercaseString;
+    if (![className hasPrefix:@"fb"] || ![className containsString:@"profile"] ||
+        !FBPEnabled(@"lemProfileDecorationEnabled")) {
+        if (accessory) accessory.hidden = YES;
+        return;
+    }
+    NSString *target = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    if (!target.length) { if (accessory) accessory.hidden = YES; return; }
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:root.subviews];
+    UILabel *name = nil;
+    NSUInteger count = 0;
+    while (queue.count && count++ < 450) {
+        UIView *v = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if (v == accessory || v.hidden || v.alpha < 0.05) continue;
+        if ([v isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)v;
+            if (label.font.pointSize >= 23 &&
+                [label.text isEqualToString:target] &&
+                label.numberOfLines <= 1 && label.bounds.size.width > 0) {
+                name = label; break;
+            }
+        }
+        [queue addObjectsFromArray:v.subviews];
+    }
+    if (!name) { if (accessory) accessory.hidden = YES; return; }
+    CGRect text = [name textRectForBounds:name.bounds limitedToNumberOfLines:1];
+    CGRect labelRect = [name convertRect:text toView:root];
+    CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
+    CGFloat width = size + 29.0;
+    CGRect frame = CGRectMake(CGRectGetMaxX(labelRect)+5.0,
+        CGRectGetMidY(labelRect)-(size+4.0)/2.0, width, size+4.0);
+    if (!CGRectContainsRect(root.bounds, frame)) {
+        if (accessory) accessory.hidden = YES;
+        return;
+    }
+    if (!accessory) {
+        accessory = [[UIView alloc] initWithFrame:frame];
+        accessory.userInteractionEnabled = NO;
+        accessory.isAccessibilityElement = YES;
+        accessory.accessibilityLabel = @"Biểu tượng trang trí LEM, không xác minh";
+        UIImageView *image = [[UIImageView alloc] init];
+        image.tag = 1;
+        image.contentMode = UIViewContentModeScaleAspectFit;
+        [accessory addSubview:image];
+        UILabel *caption = [[UILabel alloc] init];
+        caption.tag = 2;
+        caption.text = @"LEM";
+        caption.font = [UIFont systemFontOfSize:9 weight:UIFontWeightBold];
+        caption.textColor = UIColor.secondaryLabelColor;
+        [accessory addSubview:caption];
+        [root addSubview:accessory];
+        objc_setAssociatedObject(root, &kLEMProfileAccessory, accessory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSArray<NSString *> *symbols = @[@"checkmark.circle", @"checkmark.circle", @"checkmark.circle",
+        @"crown.fill", @"diamond.fill", @"shield.lefthalf.filled", @"star.fill", @"flame.fill",
+        @"heart.fill", @"sparkles", @"moon.stars.fill", @"bolt.fill", @"hare.fill"];
+    NSArray<NSNumber *> *defaults = @[@0x168AFF,@0xE9B949,@0xA8B5C7,@0xEBC46C,@0x66D9FF,@0x36C98B,
+        @0xF8CC53,@0xFF7043,@0xFF548B,@0xBF99FF,@0xC1CCFF,@0xF5DE60,@0xF7B6D2];
+    NSArray<NSNumber *> *palette = @[@0,@0x168AFF,@0xE9B949,@0xFF548B,@0xBF99FF];
+    NSInteger index = MAX(0, MIN((NSInteger)symbols.count-1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    NSInteger p = MAX(0, MIN((NSInteger)palette.count-1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
+    unsigned int rgb = p ? palette[p].unsignedIntValue : defaults[index].unsignedIntValue;
+    UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1.0];
+    UIImageView *image = (UIImageView *)[accessory viewWithTag:1];
+    image.image = [UIImage systemImageNamed:symbols[index]] ?: [UIImage systemImageNamed:@"star.fill"];
+    image.tintColor = color;
+    image.frame = CGRectMake(0,2,size,size);
+    image.layer.shadowColor = color.CGColor;
+    image.layer.shadowOpacity = FBPEnabled(@"lemBadgePreviewGlow") ? 0.6 : 0.0;
+    image.layer.shadowRadius = 5;
+    image.layer.shadowOffset = CGSizeZero;
+    UILabel *caption = (UILabel *)[accessory viewWithTag:2];
+    caption.frame = CGRectMake(size+3,0,26,size+4);
+    if (!CGRectEqualToRect(accessory.frame, frame)) accessory.frame = frame;
+    accessory.hidden = NO;
+}
+
 %group LEMCommentGlass
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!self.isViewLoaded || !self.view.window) return;
+    LEMApplyProfileDecoration(self);
     NSString *name = NSStringFromClass(self.class).lowercaseString;
     if (![name hasPrefix:@"fb"] || ![name containsString:@"comment"]) return;
     UIViewController *host = self.navigationController ?: self;
