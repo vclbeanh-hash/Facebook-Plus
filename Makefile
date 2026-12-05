@@ -128,7 +128,7 @@ ifeq ($(FBP_DIAG),1)
 FacebookPlus_CFLAGS += -DFBP_DIAG=1
 endif
 
-FacebookPlus_FRAMEWORKS = UIKit Foundation Photos QuartzCore CoreGraphics CoreText AVFoundation CoreMedia CoreVideo VideoToolbox Security PushKit CallKit UserNotifications WebKit LocalAuthentication
+FacebookPlus_FRAMEWORKS = UIKit Foundation Photos QuartzCore CoreGraphics CoreText AVFoundation CoreMedia CoreVideo VideoToolbox Security PushKit CallKit UserNotifications WebKit LocalAuthentication PhotosUI UniformTypeIdentifiers ImageIO
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
