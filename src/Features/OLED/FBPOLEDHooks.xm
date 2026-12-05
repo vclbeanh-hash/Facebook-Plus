@@ -785,6 +785,46 @@ static void FBPBlackNavigationBar(UINavigationBar *bar) {
 // Header backdrop wrappers on newer Facebook builds can paint their own
 // neutral grey above the navigation bar. Limit repaint to broad, shallow
 // ancestors in the top safe-area band; never tint the entire feed or media.
+// Only the narrow top band around Facebook's own navigation chrome.
+// Some header wrappers are light-locked even with a visibly dark background.
+static BOOL LEMThemeHeaderBand(UIView *v) {
+    UIWindow *window=v.window;
+    if (!window || v==window || v.hidden || FBPOLEDSkip(v) ||
+        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIControl.class] ||
+        [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIScrollView.class]) return NO;
+    CGRect r=[v convertRect:v.bounds toView:window];
+    if (r.size.width<window.bounds.size.width*0.82 || r.size.height<18 ||
+        CGRectGetMinY(r)<-12 || CGRectGetMaxY(r)>window.safeAreaInsets.top+85) return NO;
+    for (UIView *p=v;p && p!=window;p=p.superview) {
+        NSString *name=NSStringFromClass(p.class);
+        if ([name containsString:@"NavigationBar"] || [name containsString:@"NavHeader"]) return YES;
+    }
+    return NO;
+}
+static BOOL LEMThemePaintHeader(UIView *v, BOOL active) {
+    if (!active || !gLEMSakura || !LEMThemeHeaderBand(v)) return NO;
+    UIColor *actual=[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
+    if (!actual && v.layer.backgroundColor) actual=[UIColor colorWithCGColor:v.layer.backgroundColor];
+    CGFloat r=0,g=0,b=0,a=0;
+    if (![actual getRed:&r green:&g blue:&b alpha:&a]) return NO;
+    BOOL neutral=a>=0.55 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b))<0.08 &&
+        (r*0.299+g*0.587+b*0.114)<0.33;
+    BOOL already=LEMIsSakuraShade(r,g,b) && a>=0.55;
+    if (!neutral && !already) return NO;
+    if (!already) {
+        FBPSaveViewBG(v,v.backgroundColor);
+        FBPMarkTouched(v);
+    }
+    // A concrete shade rather than a dynamic provider that returns the
+    // original grey in a light-locked wrapper.
+    UIColor *target=[LEMSurfaceBase() colorWithAlphaComponent:a];
+    if (![actual isEqual:target]) {
+        BOOL prior=gFBPRestoring; gFBPRestoring=YES;
+        v.backgroundColor=target;
+        gFBPRestoring=prior;
+    }
+    return YES;
+}
 static void LEMSakuraHeaderAncestors(UIView *bar, BOOL active) {
     UIWindow *window=bar.window;
     if (!window) return;
@@ -795,7 +835,15 @@ static void LEMSakuraHeaderAncestors(UIView *bar, BOOL active) {
             CGRectGetMinY(frame)<-12 ||
             CGRectGetMaxY(frame)>window.safeAreaInsets.top+110 ||
             CGRectGetHeight(frame)<20) break;
-        if (FBPOLEDSkip(v) || FBPViewIsLight(v)) continue;
+        if (FBPOLEDSkip(v)) continue;
+        UIColor *actual=[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
+        if (active && gLEMSakura && actual && FBPColorIsDark(actual)) {
+            FBPSaveViewBG(v,v.backgroundColor); FBPMarkTouched(v);
+            BOOL prior=gFBPRestoring; gFBPRestoring=YES;
+            v.backgroundColor=LEMSurfaceBase(); gFBPRestoring=prior;
+            continue;
+        }
+        if (FBPViewIsLight(v)) continue;
         UIColor *bg=FBPResolve(v.backgroundColor);
         if (active && gLEMSakura && bg && FBPColorIsDark(bg)) {
             FBPSaveViewBG(v,v.backgroundColor);
@@ -808,6 +856,7 @@ static void FBPApplyHeaderTree(UIView *view, int depth, BOOL active) {
     if (!view || depth > 12) return;
     for (UIView *sub in [view.subviews copy]) {
         if (FBPOLEDSkip(sub)) continue;
+        LEMThemePaintHeader(sub,active);
 
         if ([sub isKindOfClass:UINavigationBar.class]) {
             if (active) FBPBlackNavigationBar((UINavigationBar *)sub);
@@ -1239,6 +1288,11 @@ static void FBPApplyView(UIView *view, BOOL active) {
         return;
     }
 
+    if (LEMThemePaintHeader(view,active)) {
+        FBPApplySublayers(view.layer,active);
+        return;
+    }
+
     // A light-locked card is left alone: blackening it strands its dark text.
     // If it was darkened before it became light, put it back.
     if (FBPViewIsLight(view)) {
@@ -1452,7 +1506,9 @@ static UIColor *FBPBGForSet(UIView *self, UIColor *color) {
     %orig;
     FBPTraceFire("oled.FBMovableNavigationBarView.layoutSubviews");
     BOOL active = FBPOLEDActiveFor(self);
-    if (active && gLEMSakura && !FBPOLEDSkip(self) && !FBPViewIsLight(self)) {
+    if (LEMThemePaintHeader(self,active)) {
+        // Header base is already synchronized.
+    } else if (active && gLEMSakura && !FBPOLEDSkip(self) && !FBPViewIsLight(self)) {
         FBPSaveViewBG(self,self.backgroundColor);
         FBPMarkTouched(self);
         self.backgroundColor=LEMSurfaceBase();
