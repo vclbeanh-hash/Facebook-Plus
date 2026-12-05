@@ -26,6 +26,7 @@
 
 #import <objc/runtime.h>
 #import <Security/Security.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <Photos/Photos.h>
 
 // The tweak's version is injected from the control file at build time
@@ -630,6 +631,30 @@ static CGFloat FBPTitleFontSize(NSString *text, CGFloat availableWidth) {
     NSString *key = objc_getAssociatedObject(sender, @selector(tag));
     if (!key) return;
 
+    if (sender.isOn && [key isEqualToString:@"lemFaceIDLock"]) {
+        [sender setOn:NO animated:NO];
+        NSString *reason = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSFaceIDUsageDescription"];
+        LAContext *context = [[LAContext alloc] init];
+        if (!reason.length || ![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:NULL]) {
+            [FBPAlert showWithTitle:@"Không thể bật Face ID"
+                message:@"Hãy bật Face ID và mật mã thiết bị. IPA cũng phải có mô tả quyền Face ID."
+                cancelTitle:nil confirmTitle:@"OK" destructive:NO onConfirm:nil onCancel:nil];
+            return;
+        }
+        sender.enabled = NO;
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:@"Xác nhận bật khóa LEM Facebook" reply:^(BOOL success, NSError *error) {
+            (void)error;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                sender.enabled = YES;
+                if (!success) return;
+                [FBPPrefs.shared setBool:YES forKey:key];
+                [FBPPrefs.shared commit];
+                [sender setOn:YES animated:YES];
+            });
+        }];
+        return;
+    }
+
     NSDictionary *confirm = objc_getAssociatedObject(sender, kFBPSwitchConfirmKey);
     if (sender.isOn && confirm) {
         // Ask before turning this on. Snap the switch back to off first, so a
@@ -866,6 +891,8 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
                 FBPSwitchRow(@"lemGlassEnabled", @"Kính lỏng LEM", @"Tắt nếu giao diện bị lỗi", @"sparkles"),
+                FBPSwitchRow(@"lemPureGlass", @"Pure Glass", @"Kính trong native, giảm lớp màu phủ", @"sparkles"),
+                FBPSwitchRow(@"lemGlassComments", @"Glass Comments (Beta)", @"Làm mờ nền khung bình luận tương thích", @"bubble.left.and.bubble.right"),
                 @{ kRowType:kTypeSlider, kRowKey:@"lemGlassTransparency", kRowTitle:@"Độ trong suốt", kRowIcon:@"slider.horizontal.3" },
                 FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm hiệu năng", @"Tắt kính khi dùng chế độ nguồn điện thấp", @"bolt.fill"),
                 FBPSwitchRow(FBPKeyOLED, FBPL(@"row.oled.title"), FBPL(@"row.oled.desc"), @"moon.fill"),
@@ -893,9 +920,19 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPInfoRow(@"Quyền lợi thực tế", @"Không kích hoạt", @"lock.fill", nil),
             ]),
         ]},
+        @{ kRowTitle : @"Tùy chỉnh thanh tab", kRowDesc : @"Ẩn tab tùy chọn trên giao diện tương thích",
+           kRowIcon : @"rectangle.split.3x1", kRowCategory : @[
+            FBPSection(@"Trang chủ và Menu luôn được giữ. Mở lại Facebook nếu tab chưa cập nhật.", @[
+                FBPSwitchRow(@"lemHideReelsTab", @"Ẩn Reels", nil, @"play.rectangle"),
+                FBPSwitchRow(@"lemHideGroupsTab", @"Ẩn Nhóm", nil, @"person.3"),
+                FBPSwitchRow(@"lemHideMarketplaceTab", @"Ẩn Marketplace", nil, @"storefront"),
+                FBPSwitchRow(@"lemHideFriendsTab", @"Ẩn Bạn bè", nil, @"person.2"),
+            ]),
+        ]},
         @{ kRowTitle : FBPL(@"cat.general.title"), kRowDesc : FBPL(@"cat.general.summary"),
            kRowIcon : @"setting", kRowCategory : @[
             FBPSection(nil, @[
+                FBPSwitchRow(@"lemFaceIDLock", @"Khóa Face ID (Beta)", @"Khóa giao diện khi quay lại ứng dụng; dùng mật mã máy nếu cần", @"faceid"),
                 FBPSwitchRow(FBPKeyLinksInSafari, FBPL(@"row.linksinsafari.title"), FBPL(@"row.linksinsafari.desc"), @"safari.fill"),
                 FBPActionRow(kActionLanguage, FBPL(@"row.language.title"), nil, @"globe", NO),
             ]),
