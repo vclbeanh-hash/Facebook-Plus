@@ -155,10 +155,16 @@ static void LEMApplyGlass(UIView *bar) {
 static const NSInteger kFBPTabBarGlassTag = 0x46424C47;
 static const void *kFBPSavedBarFill   = &kFBPSavedBarFill;
 static const void *kFBPSavedBarBorder = &kFBPSavedBarBorder;
+static char kLEMSavedInnerFill;
 
 static void FBPApplyTabBarGlass(UIView *bar) {
     UIView *capsule = bar.superview;
     if (!capsule) return;
+    Class glassClass = NSClassFromString(@"UIGlassEffect");
+    if (!glassClass) {
+        LEMApplyGlass(capsule);
+        return;
+    }
     UIVisualEffectView *glass =
         (UIVisualEffectView *)[capsule viewWithTag:kFBPTabBarGlassTag];
 
@@ -171,18 +177,13 @@ static void FBPApplyTabBarGlass(UIView *bar) {
         NSNumber *border = objc_getAssociatedObject(capsule, kFBPSavedBarBorder);
         capsule.backgroundColor = (fill == NSNull.null) ? nil : fill;
         capsule.layer.borderWidth = border.doubleValue;
+        id inner = objc_getAssociatedObject(bar, &kLEMSavedInnerFill);
+        if (inner) bar.backgroundColor = inner == NSNull.null ? nil : inner;
+        objc_setAssociatedObject(bar, &kLEMSavedInnerFill, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(capsule, kFBPSavedBarFill, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(capsule, kFBPSavedBarBorder, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
-
-    // iOS 26 and later only: below it there is no glass to ask for, and an
-    // imitation would read worse than the bar Facebook already draws.
-    Class glassClass = NSClassFromString(@"UIGlassEffect");
-    if (!glassClass) {
-        LEMApplyGlass(capsule);
         return;
     }
 
@@ -200,6 +201,8 @@ static void FBPApplyTabBarGlass(UIView *bar) {
         objc_setAssociatedObject(capsule, kFBPSavedBarBorder,
                                  @(capsule.layer.borderWidth),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kLEMSavedInnerFill,
+            bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass = [[UIVisualEffectView alloc] initWithEffect:effect];
         glass.tag = kFBPTabBarGlassTag;
         glass.userInteractionEnabled = NO;
