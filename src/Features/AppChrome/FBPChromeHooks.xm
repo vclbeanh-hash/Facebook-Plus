@@ -1170,6 +1170,15 @@ static BOOL LEMBrandFallback(UIView *logo, UIWindow *window) {
     }
     return wrapper && navigation;
 }
+// Keep an already recognized wordmark attached during header collapse.
+static BOOL LEMBrandAttached(UIView *logo, UIWindow *window) {
+    if (!logo || !window || logo.window!=window || !logo.superview) return NO;
+    for (UIView *p=logo.superview;p && p!=window;p=p.superview) {
+        NSString *cn=NSStringFromClass(p.class).lowercaseString;
+        if ([cn containsString:@"navigationbar"] || [cn containsString:@"navheader"]) return YES;
+    }
+    return NO;
+}
 static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
     if (!logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
     if (!FBPIsWordmarkView(logo) && !LEMBrandFallback(logo,window)) return NO;
@@ -1239,7 +1248,7 @@ static void LEMUpdateChristmasGarland(UILabel *label) {
 }
 static void LEMStudioBrand(UIView *logo) {
     if (!FBPEnabled(@"lemStudioBranding") ||
-        !LEMBrandGeometry(logo,logo.window)) {
+        !(LEMBrandGeometry(logo,logo.window) || (logo==gLEMBrandView && LEMBrandAttached(logo,logo.window)))) {
         if (logo==gLEMBrandView) LEMRestoreWordmark();
         return;
     }
@@ -1281,10 +1290,11 @@ static void LEMRefreshWordmark(UIWindow *window) {
     }
     UIView *current=gLEMBrandView;
     if (LEMBrandGeometry(current,window)) { LEMStudioBrand(current); return; }
-    LEMRestoreWordmark();
+    BOOL retained=LEMBrandAttached(current,window) && gLEMBrandLabel.superview==current.superview;
+    if (!retained) LEMRestoreWordmark();
     static CFAbsoluteTime lastSearch=0;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
-    if (now-lastSearch<1.0) return;
+    if (now-lastSearch<0.35) return;
     lastSearch=now;
     UIView *logo=FBPFirstViewWhere(window,1200,^BOOL(UIView *candidate){
         return FBPIsWordmarkView(candidate) && LEMBrandGeometry(candidate,window);
@@ -1663,6 +1673,8 @@ static __weak UIView *gLEMChristmasEmptyCover;
 static CALayer *gLEMChristmasCoverArt;
 static char kLEMChristmasAvatarFlag;
 static BOOL gLEMChristmasProfileVisible;
+static __weak UIView *gLEMChristmasLastAvatar;
+static CFAbsoluteTime gLEMChristmasProfileSeenAt;
 static UIImage *LEMChristmasMoonArt(void) {
     static UIImage *art; static dispatch_once_t once;
     dispatch_once(&once,^{
@@ -1863,7 +1875,7 @@ static void LEMChristmasApplyDividers(NSArray<UIView *> *nodes, UIWindow *window
 // Anchor the sleigh to the actual moving navigation bar, not the UIWindow.
 static void LEMLayoutChristmasSleigh(UIView *logo) {
     UIWindow *window=logo.window;
-    if (!LEMChristmasTheme() || !LEMBrandGeometry(logo,window) || window.rootViewController.presentedViewController) {
+    if (!LEMChristmasTheme() || !(LEMBrandGeometry(logo,window) || (logo==gLEMBrandView && LEMBrandAttached(logo,window))) || window.rootViewController.presentedViewController) {
         [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return;
     }
     UIView *host=nil;
@@ -1878,9 +1890,8 @@ static void LEMLayoutChristmasSleigh(UIView *logo) {
     }
     if (!host) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
     CGRect logoRect=[logo convertRect:logo.bounds toView:host];
-    CGRect hostOnScreen=[host convertRect:host.bounds toView:window];
     CGFloat left=CGRectGetMaxX(logoRect)+5;
-    CGFloat right=MIN(CGRectGetMaxX(host.bounds)-8,width*0.77-CGRectGetMinX(hostOnScreen));
+    CGFloat right=CGRectGetMinX(host.bounds)+host.bounds.size.width*0.77;
     CGFloat available=right-left;
     if (available<40) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
     CGFloat w=MIN(105,available),h=w*0.44;
@@ -1902,7 +1913,7 @@ static void LEMChristmasClearFrames(void) {
     [gLEMChristmasFrames removeAllObjects];
     [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil;
     [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=nil;
-    gLEMChristmasProfileVisible=NO;
+    gLEMChristmasProfileVisible=NO; gLEMChristmasLastAvatar=nil; gLEMChristmasProfileSeenAt=0;
 }
 static void LEMChristmasFrame(UIView *v, BOOL avatar) {
     CALayer *old=[gLEMChristmasFrames objectForKey:v];
@@ -2010,7 +2021,12 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     }
     BOOL confirmed=gLEMConfirmedProfileWindow==window && !CGRectIsNull(gLEMConfirmedProfileNameRect) &&
         !LEMBrandGeometry(gLEMBrandView,window);
-    gLEMChristmasProfileVisible=confirmed || (profileMarker && profileOwnMarker && avatars.count>0);
+    BOOL feedVisible=LEMBrandGeometry(gLEMBrandView,window);
+    BOOL profileDetected=confirmed || (profileMarker && profileOwnMarker && avatars.count>0);
+    CFAbsoluteTime scanNow=CFAbsoluteTimeGetCurrent();
+    if (profileDetected && !feedVisible) gLEMChristmasProfileSeenAt=scanNow;
+    BOOL avatarStillHere=gLEMChristmasLastAvatar.window==window && [avatars containsObject:gLEMChristmasLastAvatar];
+    gLEMChristmasProfileVisible=!feedVisible && (profileDetected || (avatarStillHere && scanNow-gLEMChristmasProfileSeenAt<2.0));
     LEMChristmasApplyDividers(visibleNodes,window,gLEMChristmasProfileVisible || LEMBrandGeometry(gLEMBrandView,window));
     // Facebook 589 sometimes uses a gradient layer rather than an empty image
     // for its default cover. Decorate only a named cover placeholder without media.
@@ -2089,13 +2105,14 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             CGFloat area=v.bounds.size.width*v.bounds.size.height;
             if (area>largest) {largest=area;best=v;}
         }
-        if (best) {LEMChristmasFrame(best,YES); [seen addObject:best];}
+        if (!best && avatarStillHere) best=gLEMChristmasLastAvatar;
+        if (best) {LEMChristmasFrame(best,YES); [seen addObject:best]; gLEMChristmasLastAvatar=best;}
     }
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects) if (![seen containsObject:v]) {
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer]; [gLEMChristmasFrames removeObjectForKey:v];
     }
-    if (gLEMChristmasProfileVisible) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
-    else LEMLayoutChristmasSleigh(gLEMBrandView);
+    if (!gLEMChristmasProfileVisible) LEMLayoutChristmasSleigh(gLEMBrandView);
+    // On profile, the sleigh stays with its hidden/detached feed header, not with the profile window.
 }
 
 static void LEMRefreshSakuraEffects(UIWindow *window) {
