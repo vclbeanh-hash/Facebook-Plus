@@ -507,7 +507,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         [accessory addSubview:caption];
         objc_setAssociatedObject(root, &kLEMProfileAccessory, accessory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSArray<NSString *> *symbols = @[@"checkmark", @"checkmark", @"checkmark",
+    NSArray<NSString *> *symbols = @[@"checkmark.circle.fill", @"checkmark.circle.fill", @"checkmark.circle.fill",
         @"crown.fill", @"diamond.fill", @"shield.lefthalf.filled", @"star.fill", @"flame.fill",
         @"heart.fill", @"sparkles", @"moon.stars.fill", @"bolt.fill", @"hare.fill"];
     NSArray<NSNumber *> *defaults = @[@0x168AFF,@0xE9B949,@0xA8B5C7,@0xEBC46C,@0x66D9FF,@0x36C98B,
