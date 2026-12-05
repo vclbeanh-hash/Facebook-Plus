@@ -51,7 +51,7 @@ static void FBPInstallHooks(void) {
     FBPInitChromeHooks();
     FBPInitOLEDHooks();
     FBPInitHDRHooks();
-    FBPInitPlusHooks();
+    // LEM: paid subscriber entitlement hooks intentionally not installed.
     FBPInitFontHooks();
     FBPInitReelsDownloader();
     FBPInitLinkHooks();
