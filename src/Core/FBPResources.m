@@ -120,7 +120,7 @@ static NSString *FBPBundleBesideCode(void) {
 @end
 
 static BOOL LEMSettingsSakura(void) {
-    return FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura");
+    return FBPEnabled(@"lemStudioSakura");
 }
 
 UIColor *FBPTintColor(void) {
