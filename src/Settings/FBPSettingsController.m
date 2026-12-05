@@ -1263,7 +1263,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
         @[@"Luxury Gold",@"#12110D",@"#292319",@"#D4B882"],
         @[@"Matcha",@"#101B13",@"#203326",@"#A6C98A"],
         @[@"Snow",@"#111D2D",@"#20334A",@"#D4EAFF"],
-        @[@"Crimson",@"#1C0B10",@"#321820",@"#FF526E"]
+        @[@"Crimson",@"#1C0B10",@"#321820",@"#FF526E"],
+        @[@"Noel 🎄",@"#0D2019",@"#382025",@"#F1D08A"]
     ];
 }
 - (void)addThemeControls {
@@ -1299,6 +1300,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [FBPPrefs.shared setString:entry[2] forKey:@"lemThemeCard"];
     [FBPPrefs.shared setString:entry[3] forKey:@"lemStudioColor"];
     [FBPPrefs.shared setBool:YES forKey:@"lemStudioSakura"];
+    if ([entry[0] isEqualToString:@"Noel 🎄"]) [FBPPrefs.shared setDouble:7 forKey:@"lemSakuraFlowerStyle"];
     self.baseField.text=entry[1]; self.cardField.text=entry[2]; self.hexField.text=entry[3];
     self.themeSwitch.on=YES; [FBPPrefs.shared commit]; [self refresh];
 }
@@ -1343,7 +1345,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self showStudioSheet:sheet from:sender];
 }
 - (NSArray<NSString *> *)effectNames {
-    return @[@"Hoa anh đào 🌸",@"Cánh hoa",@"Trái tim 🩷",@"Hoa hỗn hợp",@"Tuyết ❄️",@"Lá phong 🍁",@"Ngôi sao ⭐"];
+    return @[@"Hoa anh đào 🌸",@"Cánh hoa",@"Trái tim 🩷",@"Hoa hỗn hợp",@"Tuyết ❄️",@"Lá phong 🍁",@"Ngôi sao ⭐",@"Noel 🎄❄️"];
 }
 - (void)chooseEffect:(UIButton *)sender {
     UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Kiểu hiệu ứng" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
@@ -1397,7 +1399,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     NSString *name=[FBPPrefs.shared stringForKey:@"lemThemeName"] ?: @"Sakura";
     UIButtonConfiguration *themeCfg=self.themePicker.configuration; themeCfg.title=[@"Chủ đề: " stringByAppendingString:name]; themeCfg.baseForegroundColor=LEMStudioColor(); self.themePicker.configuration=themeCfg;
     UIButtonConfiguration *effectCfg=self.effectPicker.configuration;
-    NSInteger effect=MAX(0,MIN(6,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
+    NSInteger effect=MAX(0,MIN(7,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
     effectCfg.title=[self effectNames][effect]; effectCfg.baseForegroundColor=LEMStudioColor(); self.effectPicker.configuration=effectCfg;
     self.themeSwitch.onTintColor=LEMStudioColor();
     UIColor *color=LEMStudioColor(); self.brandPreview.text=[FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
