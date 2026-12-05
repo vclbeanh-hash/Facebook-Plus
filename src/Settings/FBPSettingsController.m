@@ -1187,6 +1187,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self addSwitch:@"Tên tùy chỉnh trong Facebook" key:@"lemStudioBranding"];
     self.nameField=[self field:@"Tên logo (tối đa 24 ký tự)" key:@"lemStudioBrand" fallback:@"lembook"];
     [self addSwitch:@"Sakura Night • thay nền OLED" key:@"lemStudioSakura"];
+    [self addSwitch:@"Màu nhấn Sakura (Beta)" key:@"lemSakuraAccent"];
+    [self addSwitch:@"Cánh hoa rơi trên bảng tin" key:@"lemSakuraPetals"];
+    UILabel *petalNote=[self label:@"Hoa rơi nhẹ, tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Nút và vòng Story tương thích dùng màu HEX đã chọn."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
     [self addSwitch:@"Pink Glass" key:@"lemStudioPink"];
     [self addSwitch:@"Bật kính lỏng" key:@"lemGlassEnabled"];
     self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
