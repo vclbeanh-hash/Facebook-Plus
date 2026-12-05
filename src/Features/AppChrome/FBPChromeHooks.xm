@@ -543,6 +543,26 @@ static NSString *LEMDecorativeSymbol(NSInteger index) {
     return symbols[MAX(0, MIN(12,index))];
 }
 // Only known presentation views with a compatible object getter/setter.
+// Facebook 589's FBRichTextComponentView inherits FBRichTextView.
+// Its verified ObjC metadata exposes attributedString/setAttributedString:,
+// not UIKit's attributedText/setAttributedText:.
+static BOOL LEMIsNativeRichText(UIView *view) {
+    Class cls = NSClassFromString(@"FBRichTextView");
+    return view && cls && [view isKindOfClass:cls];
+}
+static SEL LEMTextGetter(UIView *view) {
+    return LEMIsNativeRichText(view) ? NSSelectorFromString(@"attributedString") : @selector(attributedText);
+}
+static SEL LEMTextSetter(UIView *view) {
+    return LEMIsNativeRichText(view) ? NSSelectorFromString(@"setAttributedString:") : @selector(setAttributedText:);
+}
+static NSString *LEMNativeRichEmoji(void) {
+    NSString *custom = LEMSelectedDecorativeEmoji();
+    if (custom.length) return custom;
+    NSArray<NSString *> *values = @[@"",@"",@"",@"👑",@"💎",@"",@"⭐",@"🔥",@"❤️",@"✨",@"🌙",@"⚡",@"🐰"];
+    NSInteger i = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    return values[i];
+}
 static BOOL LEMTextViewCompatible(UIView *view) {
     if (!view) return NO;
     if ([view isKindOfClass:UILabel.class]) return YES;
@@ -550,7 +570,7 @@ static BOOL LEMTextViewCompatible(UIView *view) {
     NSString *cn = NSStringFromClass(view.class).lowercaseString;
     if (!([cn hasPrefix:@"ck"] || [cn hasPrefix:@"fb"] || [cn hasPrefix:@"fds"]) ||
         !([cn containsString:@"text"] || [cn containsString:@"label"])) return NO;
-    SEL getter = @selector(attributedText), setter = @selector(setAttributedText:);
+    SEL getter = LEMTextGetter(view), setter = LEMTextSetter(view);
     NSMethodSignature *g = [view methodSignatureForSelector:getter];
     NSMethodSignature *a = [view methodSignatureForSelector:setter];
     return g && a && g.numberOfArguments == 2 && g.methodReturnType[0] == '@' &&
@@ -559,12 +579,16 @@ static BOOL LEMTextViewCompatible(UIView *view) {
 }
 static NSAttributedString *LEMReadAttributed(UIView *view) {
     if (!LEMTextViewCompatible(view)) return nil;
-    id value = ((id (*)(id, SEL))objc_msgSend)(view,@selector(attributedText));
-    return [value isKindOfClass:NSAttributedString.class] ? value : nil;
+    @try {
+        id value = ((id (*)(id, SEL))objc_msgSend)(view,LEMTextGetter(view));
+        return [value isKindOfClass:NSAttributedString.class] ? value : nil;
+    } @catch (__unused NSException *exception) { return nil; }
 }
 static void LEMWriteAttributed(UIView *view, NSAttributedString *text) {
-    if (LEMTextViewCompatible(view))
-        ((void (*)(id, SEL, id))objc_msgSend)(view,@selector(setAttributedText:),text);
+    if (!LEMTextViewCompatible(view)) return;
+    @try {
+        ((void (*)(id, SEL, id))objc_msgSend)(view,LEMTextSetter(view),text);
+    } @catch (__unused NSException *exception) { }
 }
 static void LEMRestoreInline(UIView *label) {
     NSAttributedString *applied = objc_getAssociatedObject(label, &kLEMInlineApplied);
@@ -605,6 +629,30 @@ static BOOL LEMDecorateInline(UIView *label, NSString *target, UIImage *image, U
     // Preserve the separate large profile header, handled by its own overlay.
     if (font.pointSize > 21.0) return NO;
     CGFloat iconSize = MIN(size,MAX(10.0,font.pointSize));
+    // Native RichText has a custom renderer, so use a Unicode decorative
+    // emoji instead of assuming NSTextAttachment drawing is implemented.
+    if (LEMIsNativeRichText(label)) {
+        NSString *emoji = LEMNativeRichEmoji();
+        if (!emoji.length) return NO;
+        NSString *space = gap >= 8.0 ? @"\u202f\u202f" : @"\u202f";
+        NSString *decoration = [space stringByAppendingString:emoji];
+        NSAttributedString *insertion = [[NSAttributedString alloc] initWithString:decoration
+            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:iconSize]}];
+        NSMutableAttributedString *next = [original mutableCopy];
+        [next insertAttributedString:insertion atIndex:NSMaxRange(match)];
+        NSAttributedString *saved = [original copy];
+        LEMWriteAttributed(label,next);
+        NSAttributedString *actual = LEMReadAttributed(label);
+        if (![actual.string isEqualToString:next.string]) {
+            if (actual && ![actual.string isEqualToString:saved.string]) LEMWriteAttributed(label,saved);
+            return NO;
+        }
+        objc_setAssociatedObject(label,&kLEMInlineOriginal,saved,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(label,&kLEMInlineApplied,[actual copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(label,&kLEMInlineSignature,signature,OBJC_ASSOCIATION_COPY_NONATOMIC);
+        [gLEMInlineLabels addObject:label];
+        return YES;
+    }
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(iconSize+gap,iconSize)];
     UIImage *drawn = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
         UIImage *drawImage = image.renderingMode == UIImageRenderingModeAlwaysOriginal ? image :
@@ -664,7 +712,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSMapTable *axOwners = [NSMapTable strongToWeakObjectsMapTable];
     NSMutableSet<NSString *> *details = [NSMutableSet set];
     NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0, boundsFallback = 0;
-    NSUInteger cursor=0, used=0, inlineCount=0;
+    NSUInteger cursor=0, used=0, inlineCount=0, nativeInline=0;
     NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
     while (cursor<queue.count && cursor<2300 && used<20) {
         id element = queue[cursor++];
@@ -681,6 +729,12 @@ static void LEMApplyEverywhere(UIWindow *root) {
             UILabel *uiLabel = (UILabel *)v;
             if (uiLabel.text.length) label = uiLabel.text;
             rect = [v convertRect:[uiLabel textRectForBounds:v.bounds limitedToNumberOfLines:1] toView:root];
+        }
+        // The native view is a real UIView even when its accessibility
+        // frame is empty. This is a visibility test, not guessed text bounds.
+        if (v && LEMIsNativeRichText(v) && v.window == root &&
+            (CGRectIsNull(rect) || CGRectIsEmpty(rect)) && !CGRectIsEmpty(v.bounds)) {
+            rect = [v convertRect:v.bounds toView:root];
         }
         NSString *normalizedLabel = LEMNormalizedName(label);
         BOOL exactName = [normalizedLabel isEqualToString:target];
@@ -721,8 +775,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 [details addObject:[NSString stringWithFormat:@"%@:%@/%.0fx%.0f/get=%d/set=%d",
                     cn, [normalizedLabel isEqualToString:target] ? @"exact" : @"mixed",
                     CGRectIsNull(rect) ? 0.0 : rect.size.width, CGRectIsNull(rect) ? 0.0 : rect.size.height,
-                    [element respondsToSelector:@selector(attributedText)],
-                    [element respondsToSelector:@selector(setAttributedText:)]]];
+                    [element respondsToSelector:(v ? LEMTextGetter(v) : @selector(attributedText))],
+                    [element respondsToSelector:(v ? LEMTextSetter(v) : @selector(setAttributedText:))]]];
             }
         }
         if (v && LEMTextViewCompatible(v)) {
@@ -734,6 +788,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 [matchedClasses addObject:cn];
                 if (LEMDecorateInline(v,target,image,color,size,gap,vertical,signature)) {
                     inlineCount++;
+                    if (LEMIsNativeRichText(v)) nativeInline++;
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     continue;
                 }
@@ -824,8 +879,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
         FBPTraceEmit([NSString stringWithFormat:@"[LEM badges] nodes=%lu inline=%lu overlay=%lu classes=%@",
             (unsigned long)cursor,(unsigned long)inlineCount,(unsigned long)used,
             [[matchedClasses allObjects] componentsJoinedByString:@","]]);
-        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu boundsFallback=%lu details=%@",
-            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,(unsigned long)boundsFallback,
+        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu boundsFallback=%lu nativeInline=%lu details=%@",
+            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,(unsigned long)boundsFallback,(unsigned long)nativeInline,
             [[details allObjects] componentsJoinedByString:@";"]]);
     }
 }
