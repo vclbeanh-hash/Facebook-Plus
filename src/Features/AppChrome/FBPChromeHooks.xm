@@ -1374,16 +1374,16 @@ static UIImage *LEMSakuraParticle(NSInteger style) {
             [p closePath]; [[UIColor colorWithRed:1 green:0.75 blue:0.86 alpha:1] setFill]; [p fill];
         }];
         UIImage *heart=LEMRenderEmoji(@"🩷");
-        images=@[flower,petal,heart ?: flower];
+        images=@[flower,petal,heart ?: flower,LEMRenderEmoji(@"❄️") ?: flower,LEMRenderEmoji(@"🍁") ?: flower,LEMRenderEmoji(@"⭐") ?: flower];
     });
-    return images[MAX(0,MIN(2,style))];
+    return images[MAX(0,MIN(5,style))];
 }
 static NSString *gLEMPetalSignature;
 static void LEMRemovePetals(void) {
     [gLEMPetalOverlay removeFromSuperview]; gLEMPetalOverlay=nil; gLEMPetalSignature=nil;
 }
 static void LEMShowPetals(UIWindow *window) {
-    NSInteger style=MAX(0,MIN(3,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
+    NSInteger style=MAX(0,MIN(6,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
     NSInteger density=MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraDensity"]));
     NSUInteger count=density==0?12:density==1?20:30;
     NSString *signature=[NSString stringWithFormat:@"%ld/%lu",(long)style,(unsigned long)count];
@@ -1397,7 +1397,7 @@ static void LEMShowPetals(UIWindow *window) {
     CGFloat w=CGRectGetWidth(overlay.bounds), h=CGRectGetHeight(overlay.bounds);
     if (w<100 || h<100) {LEMRemovePetals(); return;}
     for (NSUInteger i=0;i<count;i++) {
-        NSInteger particleStyle=style==3?(i%3==0?1:0):style;
+        NSInteger particleStyle=style==3?(i%3==0?1:0):(style>=4?style-1:style);
         CGFloat size=11+(i%5)*2.5;
         UIImageView *petal=[[UIImageView alloc] initWithImage:LEMSakuraParticle(particleStyle)];
         petal.frame=CGRectMake(0,-40,size,size);
