@@ -574,7 +574,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
     UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
     UIImage *image = [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"star.fill"];
     CGFloat size = MIN(19, MAX(12,[FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
-    CGFloat gap = MIN(12, MAX(3,[FBPPrefs.shared doubleForKey:@"lemBadgeGap"]]/2));
+    CGFloat gap = MIN(12.0, MAX(3.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"] / 2.0));
     CGFloat vertical = MAX(-8,MIN(8,[FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
     NSString *signature = [NSString stringWithFormat:@"%@/%ld/%u/%.1f/%.1f/%.1f",target,(long)index,rgb,size,gap,vertical];
     NSMutableArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
