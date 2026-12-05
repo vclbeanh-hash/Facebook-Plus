@@ -500,6 +500,20 @@ static CGFloat FBPTitleFontSize(NSString *text, CGFloat availableWidth) {
          forControlEvents:UIControlEventValueChanged];
         [self setAccessory:toggle inCell:cell];
 
+    } else if ([type isEqualToString:kTypeSlider]) {
+        cell.slider.minimumValue = 0.0;
+        cell.slider.maximumValue = 1.0;
+        NSString *key = row[kRowKey];
+        cell.slider.value = [FBPPrefs.shared doubleForKey:key];
+        cell.slider.accessibilityLabel = row[kRowTitle];
+        cell.slider.continuous = NO;
+        __weak UISlider *weakSlider = cell.slider;
+        [cell.slider addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            UISlider *slider = weakSlider;
+            if (!slider) return;
+            [FBPPrefs.shared setDouble:slider.value forKey:key];
+            [FBPPrefs.shared commit];
+        }] forControlEvents:UIControlEventValueChanged];
     } else if ([type isEqualToString:kTypeInfo]) {
         NSString *link = row[kRowLink];
         UILabel *value = [[UILabel alloc] init];
@@ -873,6 +887,9 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
         @{ kRowTitle : FBPL(@"cat.appearance.title"), kRowDesc : FBPL(@"cat.appearance.summary"),
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
+                FBPSwitchRow(@"lemGlassEnabled", @"Kính lỏng LEM", @"Tắt nếu giao diện bị lỗi", @"sparkles"),
+                @{ kRowType:kTypeSlider, kRowKey:@"lemGlassTransparency", kRowTitle:@"Độ trong suốt", kRowIcon:@"slider.horizontal.3" },
+                FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm hiệu năng", @"Tắt kính khi dùng chế độ nguồn điện thấp", @"bolt.fill"),
                 FBPSwitchRow(FBPKeyOLED, FBPL(@"row.oled.title"), FBPL(@"row.oled.desc"), @"moon.fill"),
                 FBPSwitchRow(FBPKeyOLEDDividers, FBPL(@"row.oleddividers.title"), FBPL(@"row.oleddividers.desc"), @"rectangle.split.1x2"),
             ]),
@@ -892,17 +909,11 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPSwitchRow(FBPKeyHideSidebarAlsoFromMeta, FBPL(@"row.hidesidebaralsometa.title"), nil, @"line.3.horizontal"),
             ]),
         ]},
-        @{ kRowTitle : FBPL(@"cat.plus.title"), kRowDesc : FBPL(@"cat.plus.summary"),
+        @{ kRowTitle : @"Premium Demo", kRowDesc : @"Chỉ minh họa, không có quyền lợi trả phí",
            kRowIcon : @"crown.fill", kRowCategory : @[
-            FBPSection(FBPL(@"footer.metaplus"), @[
-                FBPSwitchRowConfirm(FBPKeyMetaPlus, FBPL(@"row.metaplus.title"),
-                                    nil, @"crown.fill",
-                                    FBPL(@"alert.metaplus.title"),
-                                    FBPL(@"alert.metaplus.message"),
-                                    FBPL(@"alert.metaplus.confirm")),
-            ]),
-            FBPSection(FBPL(@"footer.plusmode"), @[
-                FBPPlusModeRow(),
+            FBPSection(nil, @[
+                FBPInfoRow(@"Premium Demo", @"Mô phỏng", @"crown.fill", nil),
+                FBPInfoRow(@"Quyền lợi thực tế", @"Không kích hoạt", @"lock.fill", nil),
             ]),
         ]},
         @{ kRowTitle : FBPL(@"cat.general.title"), kRowDesc : FBPL(@"cat.general.summary"),
@@ -918,7 +929,6 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPActionRow(kActionCheckUpdate, FBPL(@"row.checkupdate.title"), FBPL(@"row.checkupdate.desc"), @"arrow.down.circle", NO),
             ]),
             FBPSection(nil, @[
-                FBPActionRow(kActionWelcome, FBPL(@"row.welcome.title"), nil, @"hand.wave.fill", NO),
                 FBPActionRow(kActionReset, FBPL(@"row.reset.title"), nil, @"arrow.counterclockwise", YES),
             ]),
         ]},
@@ -1211,7 +1221,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = FBPL(@"nav.settings");
+    self.title = @"LEM Facebook Plus";
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]
                                          style:UIBarButtonItemStylePlain
@@ -1260,7 +1270,6 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
             FBPInfoRow(FBPL(@"info.developer"), @"S. SHAJON", @"people", nil),
             FBPInfoRow(FBPL(@"info.github"), [FBPUpdateChecker activeGitHubOwner], @"github",
                        [FBPUpdateChecker githubRepoURL]),
-            FBPInfoRow(FBPL(@"info.telegram"), @"@ReFacebookPlus", @"telegram", kTelegramURL),
             FBPInfoRow(FBPL(@"info.fbPlusVersion"), plusVersion, @"logo", nil),
             FBPInfoRow(FBPL(@"info.fbVersion"), fbVersion, @"facebook", nil),
             FBPInfoRow(FBPL(@"info.iosVersion"), osVersion, @"gear", nil),
