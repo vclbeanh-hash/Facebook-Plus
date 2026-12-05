@@ -784,6 +784,28 @@ static void FBPBlackNavigationBar(UINavigationBar *bar) {
 /// leaving nil/clear backgrounds and coloured accents alone. The restore pass
 /// ignores the touched flag: the header is one long-lived view whose children
 /// must come back the moment OLED turns off.
+// Header backdrop wrappers on newer Facebook builds can paint their own
+// neutral grey above the navigation bar. Limit repaint to broad, shallow
+// ancestors in the top safe-area band; never tint the entire feed or media.
+static void LEMSakuraHeaderAncestors(UIView *bar, BOOL active) {
+    UIWindow *window=bar.window;
+    if (!window) return;
+    UIView *v=bar.superview;
+    for (NSUInteger depth=0;v && v!=window && depth<4;depth++,v=v.superview) {
+        CGRect frame=[v convertRect:v.bounds toView:window];
+        if (CGRectGetWidth(frame)<CGRectGetWidth(window.bounds)*0.85 ||
+            CGRectGetMinY(frame)<-12 ||
+            CGRectGetMaxY(frame)>window.safeAreaInsets.top+110 ||
+            CGRectGetHeight(frame)<20) break;
+        if (FBPOLEDSkip(v) || FBPViewIsLight(v)) continue;
+        UIColor *bg=FBPResolve(v.backgroundColor);
+        if (active && gLEMSakura && bg && FBPColorIsDark(bg)) {
+            FBPSaveViewBG(v,v.backgroundColor);
+            FBPMarkTouched(v);
+            v.backgroundColor=LEMSurfaceBase();
+        }
+    }
+}
 static void FBPApplyHeaderTree(UIView *view, int depth, BOOL active) {
     if (!view || depth > 12) return;
     for (UIView *sub in [view.subviews copy]) {
@@ -1432,7 +1454,11 @@ static UIColor *FBPBGForSet(UIView *self, UIColor *color) {
     %orig;
     FBPTraceFire("oled.FBMovableNavigationBarView.layoutSubviews");
     BOOL active = FBPOLEDActiveFor(self);
-    if (active) {
+    if (active && gLEMSakura && !FBPOLEDSkip(self) && !FBPViewIsLight(self)) {
+        FBPSaveViewBG(self,self.backgroundColor);
+        FBPMarkTouched(self);
+        self.backgroundColor=LEMSurfaceBase();
+    } else if (active) {
         // Marked like every other painted surface, or the revert returns at the
         // flag and the most visible view in the app stays black. Painted with
         // the dynamic colour, so it follows the appearance by itself.
@@ -1453,6 +1479,7 @@ static UIColor *FBPBGForSet(UIView *self, UIColor *color) {
     }
     FBPApplySublayers(self.layer, active);
     FBPApplyHeaderTree(self, 0, active);
+    LEMSakuraHeaderAncestors(self,active);
 }
 %end
 
