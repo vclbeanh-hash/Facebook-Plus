@@ -46,7 +46,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyNoReelsRecommended : @YES,
         FBPKeyConfirmComment   : @NO,
         FBPKeyConfirmFriend    : @NO,
-        FBPKeyConfirmShare     : @NO,
+        FBPKeyConfirmShare     : @YES,
         FBPKeyConfirmFollow    : @NO,
         FBPKeyConfirmPost      : @NO,
         FBPKeyReelsDownloaderEnabled : @YES,
@@ -56,14 +56,14 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyAnonymousStories : @YES,
         FBPKeyNoAutoNext       : @YES,
         FBPKeyFeedLike         : @YES,
-        FBPKeyOLED             : @NO,
+        FBPKeyOLED             : @YES,
         FBPKeyOLEDDividers     : @YES,
         // Off by default: both hide a whole left-menu section, and a section
         // whose run cannot be bounded took the rest of the menu with it.
         FBPKeyHideSidebarUpgrades     : @NO,
         FBPKeyHideSidebarAlsoFromMeta : @NO,
         FBPKeyGlassTabBar      : @NO,
-        FBPKeyDisableHDR       : @NO,
+        FBPKeyDisableHDR       : @YES,
         // Off by default: this unlocks Facebook's paid subscriber UI (and the
         // Meta AI quotas) for preview, so it stays a deliberate opt-in rather
         // than something installing the tweak silently switches on.
@@ -75,11 +75,11 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyLinksInSafari    : @YES,
         // The diagnostic log is kept across launches by default; everything the
         // tweak does is captured into it, so there are no per-feature log toggles.
-        FBPKeyLogsKeep         : @YES,
+        FBPKeyLogsKeep         : @NO,
         FBPKeyOLEDGreyDiag     : @NO,
         FBPKeyKeychainRebind   : @YES,
         FBPKeyNotifClientSync  : @YES,
-        FBPKeyNotifyUpdates    : @YES,
+        FBPKeyNotifyUpdates    : @NO,
         // Off: sweeping on every launch makes a cold start of every start, and
         // the schedule below covers the same ground without that cost.
         FBPKeyAutoClearCache   : @NO,
@@ -87,7 +87,11 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         // A day is enough to keep the caches from growing without throwing
         // away what the app just prefetched.
         FBPKeyCacheSchedule    : @"24",
-        FBPKeyIntroduced       : @NO,
+        FBPKeyIntroduced       : @YES,
+        FBPKeyLanguage         : @"vi",
+        @"lemGlassEnabled"     : @YES,
+        @"lemGlassTransparency": @0.70,
+        @"lemSmartPerformance" : @YES,
     };
 }
 
