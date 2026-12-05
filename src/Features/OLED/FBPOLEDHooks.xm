@@ -20,6 +20,7 @@
 
 #import "FBPlus.h"
 #import "FBPPrefs.h"
+#import "LEMStudio.h"
 #import "FBPHeaders.h"
 
 #import <QuartzCore/QuartzCore.h>
@@ -32,6 +33,8 @@
 static BOOL gOLEDEnabled = NO;
 static BOOL gLEMSakura = NO;
 static BOOL gLEMPaletteChanged = NO;
+static NSArray<UIColor *> *gLEMThemeShades;
+static UIColor *gLEMThemeAccent;
 
 /// Whether the faint post separators stay visible: on keeps cards separated on
 /// black, off blacks the hairlines out too.
@@ -43,7 +46,11 @@ static void FBPGreyDiagSwitch(BOOL on);
 
 static void FBPRefreshOLED(void) {
     BOOL sakura = FBPEnabled(@"lemStudioSakura");
-    if (sakura != gLEMSakura) gLEMPaletteChanged = YES;
+    NSArray<UIColor *> *shades=@[LEMThemeSurface(0),LEMThemeSurface(1),LEMThemeSurface(2)];
+    UIColor *accent=LEMStudioColor();
+    if (sakura != gLEMSakura || (sakura && (![shades isEqual:gLEMThemeShades] || ![accent isEqual:gLEMThemeAccent]))) gLEMPaletteChanged = YES;
+    gLEMThemeShades=shades;
+    gLEMThemeAccent=accent;
     gLEMSakura = sakura;
     gOLEDEnabled = sakura || FBPEnabled(FBPKeyOLED);
     gOLEDDividers = FBPEnabled(FBPKeyOLEDDividers);
@@ -243,16 +250,7 @@ static const CGFloat kFBPBgMaxChroma  = 0.05;   // near-neutral only (FB greys a
 // Use fixed shades so they are recognizable after a layer has been painted.
 // The existing restoration machinery keeps the original Facebook colors.
 static UIColor *LEMSakuraShade(NSInteger level) {
-    static NSArray<UIColor *> *shades;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        shades = @[
-            [UIColor colorWithRed:22.0/255 green:14.0/255 blue:24.0/255 alpha:1],
-            [UIColor colorWithRed:37.0/255 green:25.0/255 blue:37.0/255 alpha:1],
-            [UIColor colorWithRed:51.0/255 green:33.0/255 blue:47.0/255 alpha:1]
-        ];
-    });
-    return shades[MAX(0,MIN(2,level))];
+    return gLEMThemeShades[MAX(0,MIN(2,level))] ?: UIColor.blackColor;
 }
 static UIColor *LEMSurfaceBase(void) {
     return gLEMSakura ? LEMSakuraShade(0) : UIColor.blackColor;
@@ -566,7 +564,7 @@ static UIColor *FBPDividerColor(void) {
     static UIColor *color = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ color = [UIColor colorWithWhite:1.0 alpha:kFBPDividerAlpha]; });
-    return gLEMSakura ? [UIColor colorWithRed:245.0/255 green:138.0/255 blue:179.0/255 alpha:0.18] : color;
+    return gLEMSakura ? [gLEMThemeAccent colorWithAlphaComponent:0.18] : color;
 }
 
 /// Faint white with the dividers toggle on, solid black with it off. Either way
