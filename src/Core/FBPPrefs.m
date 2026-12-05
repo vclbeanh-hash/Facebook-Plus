@@ -104,6 +104,8 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemStudioSakura": @YES,
         @"lemSakuraAccent": @YES,
         @"lemSakuraPetals": @NO,
+        @"lemSakuraFlowerStyle": @0,
+        @"lemSakuraDensity": @1,
         @"lemStudioColor": @"#FF79B0",
         @"lemStudioBranding": @YES,
         @"lemStudioBrand": @"lembook",
