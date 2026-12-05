@@ -891,13 +891,16 @@ static void LEMApplyEverywhere(UIWindow *root) {
 }
 
 static void LEMRefreshWordmark(UIWindow *window);
+static void LEMRefreshSakuraEffects(UIWindow *window);
 static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer *tick) {
                 static __weak UIWindow *lastWindow = nil;
-                LEMRefreshWordmark([FBPToastWindow appKeyWindow]);
+                UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
+                LEMRefreshWordmark(activeWindow);
+                LEMRefreshSakuraEffects(activeWindow);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
@@ -1213,6 +1216,197 @@ static void LEMRefreshWordmark(UIWindow *window) {
         }
     }
 }
+// Sakura accents: only the existing blue paint on identifiable interactive
+// controls and story-ring borders. Never replace source image pixels.
+static NSMapTable<UIView *, NSMutableDictionary *> *gLEMSakuraPaint;
+static __weak UIWindow *gLEMSakuraWindow;
+static UIView *gLEMPetalOverlay;
+static BOOL LEMAccentBlue(UIColor *color, UIView *view) {
+    if (!color) return NO;
+    UIColor *c=[color resolvedColorWithTraitCollection:view.traitCollection];
+    CGFloat r=0,g=0,b=0,a=0;
+    return [c getRed:&r green:&g blue:&b alpha:&a] && a>=0.15 &&
+        b>=0.55 && b-r>=0.25 && b-g>=0.06 && g-r>=0.07;
+}
+static UIColor *LEMAccentRead(UIView *v, NSString *key) {
+    if ([key isEqualToString:@"tint"]) return v.tintColor;
+    if ([key isEqualToString:@"bg"]) return v.backgroundColor;
+    if ([key isEqualToString:@"text"] && [v isKindOfClass:UILabel.class]) return ((UILabel *)v).textColor;
+    if ([key isEqualToString:@"title"] && [v isKindOfClass:UIButton.class]) return [(UIButton *)v titleColorForState:UIControlStateNormal];
+    if ([key isEqualToString:@"border"] && v.layer.borderColor) return [UIColor colorWithCGColor:v.layer.borderColor];
+    return nil;
+}
+static void LEMAccentWrite(UIView *v, NSString *key, UIColor *c) {
+    if ([key isEqualToString:@"tint"]) v.tintColor=c;
+    else if ([key isEqualToString:@"bg"]) v.backgroundColor=c;
+    else if ([key isEqualToString:@"text"] && [v isKindOfClass:UILabel.class]) ((UILabel *)v).textColor=c;
+    else if ([key isEqualToString:@"title"] && [v isKindOfClass:UIButton.class]) [(UIButton *)v setTitleColor:c forState:UIControlStateNormal];
+    else if ([key isEqualToString:@"border"]) v.layer.borderColor=c.CGColor;
+}
+static void LEMAccentRestore(UIView *v, NSMutableDictionary *record) {
+    for (NSString *key in record.allKeys) {
+        NSArray *pair=record[key];
+        UIColor *current=LEMAccentRead(v,key);
+        if ([current isEqual:pair[1]]) LEMAccentWrite(v,key,pair[0]);
+    }
+    [gLEMSakuraPaint removeObjectForKey:v];
+}
+static void LEMAccentApply(UIView *v, NSString *key, UIColor *accent) {
+    UIColor *current=LEMAccentRead(v,key);
+    NSMutableDictionary *record=[gLEMSakuraPaint objectForKey:v];
+    NSArray *previous=record[key];
+    BOOL ours=previous && [current isEqual:previous[1]];
+    UIColor *source=ours ? previous[0] : current;
+    if (!LEMAccentBlue(source,v)) {
+        if (previous) {
+            [record removeObjectForKey:key];
+            if (!record.count) [gLEMSakuraPaint removeObjectForKey:v];
+        }
+        return;
+    }
+    UIColor *desired=[accent colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
+    if (!record) {record=[NSMutableDictionary dictionary]; [gLEMSakuraPaint setObject:record forKey:v];}
+    record[key]=@[source,desired];
+    if (![current isEqual:desired]) LEMAccentWrite(v,key,desired);
+}
+static BOOL LEMAccentAction(UIView *v) {
+    NSString *label=LEMNormalizedName(v.accessibilityLabel);
+    if ([v isKindOfClass:UIButton.class] && !label.length) label=LEMNormalizedName(((UIButton *)v).currentTitle);
+    if ([v isKindOfClass:UILabel.class] && !label.length) label=LEMNormalizedName(((UILabel *)v).text);
+    if ([@[@"thích",@"bỏ thích",@"like",@"unlike",@"thêm bạn bè",@"thêm bạn",@"add friend",@"add friends",
+        @"tạo tin",@"create story",@"create a story"] containsObject:label]) return YES;
+    NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
+    return [ident containsString:@"like_button"] || [ident containsString:@"like-button"] ||
+        [ident containsString:@"add_friend"] || [ident containsString:@"add-friend"] ||
+        [ident containsString:@"create_story"] || [ident containsString:@"create-story"];
+}
+static BOOL LEMAccentStoryRing(UIView *v) {
+    if (v.layer.borderWidth<=0 || !v.layer.borderColor) return NO;
+    CGFloat w=v.bounds.size.width,h=v.bounds.size.height;
+    if (w<20 || w>120 || fabs(w-h)>3 || v.layer.cornerRadius<MIN(w,h)*0.40) return NO;
+    for (UIView *p=v;p && p!=v.window;p=p.superview) {
+        NSString *cn=NSStringFromClass(p.class).lowercaseString;
+        NSString *ident=p.accessibilityIdentifier.lowercaseString ?: @"";
+        if ([cn containsString:@"story"] || [cn containsString:@"snacks"] ||
+            [ident containsString:@"story"] || [ident containsString:@"snacks"]) return YES;
+    }
+    return NO;
+}
+static void LEMAccentScan(UIWindow *window, UIColor *accent) {
+    if (!gLEMSakuraPaint) gLEMSakuraPaint=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
+    for (NSUInteger i=0;i<queue.count && i<1800;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.05 || v==gLEMPetalOverlay ||
+            [v.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
+        CGRect rect=[v convertRect:v.bounds toView:window];
+        if (!CGRectIntersectsRect(window.bounds,rect) || CGRectIsEmpty(rect)) continue;
+        [queue addObjectsFromArray:v.subviews];
+        NSString *cn=NSStringFromClass(v.class);
+        if ([cn hasPrefix:@"FBPLEM"] || [cn hasPrefix:@"FBPSettings"]) continue;
+        BOOL action=LEMAccentAction(v);
+        BOOL ring=LEMAccentStoryRing(v);
+        BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class];
+        if (action && (control || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
+            rect.size.height<=96 && rect.size.width<=CGRectGetWidth(window.bounds)*0.95) {
+            [seen addObject:v];
+            LEMAccentApply(v,@"tint",accent);
+            LEMAccentApply(v,@"bg",accent);
+            if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",accent);
+            if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",accent);
+            // Only template icons / text immediately inside a known button.
+            for (UIView *child in v.subviews) {
+                if ([child isKindOfClass:UILabel.class]) {
+                    [seen addObject:child]; LEMAccentApply(child,@"text",accent);
+                } else if ([child isKindOfClass:UIImageView.class] &&
+                    ((UIImageView *)child).image.renderingMode==UIImageRenderingModeAlwaysTemplate) {
+                    [seen addObject:child]; LEMAccentApply(child,@"tint",accent);
+                }
+            }
+        }
+        if (ring) { [seen addObject:v]; LEMAccentApply(v,@"border",accent); }
+    }
+    for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects) {
+        if (![seen containsObject:v]) LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
+    }
+}
+static UIImage *LEMPetalImage(void) {
+    static UIImage *image;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(15,19)];
+        image=[r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){
+            UIBezierPath *p=[UIBezierPath bezierPath];
+            [p moveToPoint:CGPointMake(7.5,18)];
+            [p addCurveToPoint:CGPointMake(2,3) controlPoint1:CGPointMake(-1,12) controlPoint2:CGPointMake(-1,6)];
+            [p addQuadCurveToPoint:CGPointMake(7,5) controlPoint:CGPointMake(5,0)];
+            [p addQuadCurveToPoint:CGPointMake(13,2) controlPoint:CGPointMake(12,0)];
+            [p addCurveToPoint:CGPointMake(7.5,18) controlPoint1:CGPointMake(18,8) controlPoint2:CGPointMake(13,15)];
+            [p closePath]; [[UIColor colorWithRed:1 green:0.72 blue:0.82 alpha:0.85] setFill]; [p fill];
+        }];
+    });
+    return image;
+}
+static void LEMRemovePetals(void) {
+    [gLEMPetalOverlay removeFromSuperview]; gLEMPetalOverlay=nil;
+}
+static void LEMShowPetals(UIWindow *window) {
+    if (gLEMPetalOverlay.superview==window && CGRectEqualToRect(gLEMPetalOverlay.frame,window.bounds)) return;
+    LEMRemovePetals();
+    UIView *overlay=[[UIView alloc] initWithFrame:window.bounds];
+    overlay.accessibilityIdentifier=@"lem-sakura-petals";
+    overlay.userInteractionEnabled=NO; overlay.accessibilityElementsHidden=YES; overlay.clipsToBounds=YES;
+    [window addSubview:overlay]; gLEMPetalOverlay=overlay;
+    CGFloat w=CGRectGetWidth(overlay.bounds), h=CGRectGetHeight(overlay.bounds);
+    if (w<100 || h<100) {LEMRemovePetals(); return;}
+    for (NSUInteger i=0;i<6;i++) {
+        CGFloat scale=0.5+(i%3)*0.17;
+        UIImageView *petal=[[UIImageView alloc] initWithImage:LEMPetalImage()];
+        petal.frame=CGRectMake(0,-30,15*scale,19*scale); petal.alpha=0.52;
+        [overlay addSubview:petal];
+        CGFloat x=18+(w-36)*(i+0.5)/6;
+        CGFloat drift=(i%2==0?1:-1)*(22+i*5);
+        CAKeyframeAnimation *fall=[CAKeyframeAnimation animationWithKeyPath:@"position"];
+        fall.values=@[[NSValue valueWithCGPoint:CGPointMake(x,-24)],
+            [NSValue valueWithCGPoint:CGPointMake(x+drift,h*0.32)],
+            [NSValue valueWithCGPoint:CGPointMake(x-drift*0.5,h*0.67)],
+            [NSValue valueWithCGPoint:CGPointMake(x+drift,h+25)]];
+        fall.keyTimes=@[@0,@0.32,@0.67,@1]; fall.calculationMode=kCAAnimationCubic;
+        CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        spin.fromValue=@0; spin.toValue=@((i%2==0?1:-1)*6.2831853);
+        CAAnimationGroup *group=[CAAnimationGroup animation];
+        group.duration=13+i*1.7; fall.duration=group.duration; spin.duration=group.duration;
+        group.animations=@[fall,spin]; group.repeatCount=HUGE_VALF;
+        group.beginTime=CACurrentMediaTime()-(i*2.5);
+        [petal.layer addAnimation:group forKey:@"lem.sakura.fall"];
+    }
+}
+static void LEMRefreshSakuraEffects(UIWindow *window) {
+    BOOL enabled=window && FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura") &&
+        UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    if (!enabled || !FBPEnabled(@"lemSakuraAccent") || window!=gLEMSakuraWindow) {
+        for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects)
+            LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
+    }
+    gLEMSakuraWindow=window;
+    static CFAbsoluteTime lastScan=0;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (enabled && FBPEnabled(@"lemSakuraAccent") && now-lastScan>=0.9) {
+        lastScan=now;
+        LEMAccentScan(window,LEMStudioColor());
+    }
+    BOOL petals=enabled && FBPEnabled(@"lemSakuraPetals") && LEMStudioMotionAllowed() &&
+        !NSProcessInfo.processInfo.lowPowerModeEnabled;
+    // Only on the confirmed feed header; no overlay in settings or other modal screens.
+    if (petals) {
+        UIViewController *root=window.rootViewController;
+        if (root.presentedViewController) petals=NO;
+        else petals=LEMBrandGeometry(gLEMBrandView,window);
+    }
+    if (petals) LEMShowPetals(window); else LEMRemovePetals();
+}
+
 static CFAbsoluteTime gFBPWordmarkSearchedAt = 0;
 
 static void FBPAttachWordmarkGesture(UIView *bar) {
