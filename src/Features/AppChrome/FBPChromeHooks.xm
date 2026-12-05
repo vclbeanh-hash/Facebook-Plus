@@ -1697,7 +1697,116 @@ static UIImage *LEMChristmasSleighArt(void) {
         }];
     }); return art;
 }
+// The actual separators are only a few points high. Render the garland into
+// their existing space instead of altering layout or overlaying post text.
+static NSMapTable<UIView *, CALayer *> *gLEMChristmasDividers;
+static UIImage *LEMChristmasDividerArt(CGFloat width, CGFloat height) {
+    static NSCache<NSString *,UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[[NSCache alloc] init];cache.countLimit=12;});
+    NSString *key=[NSString stringWithFormat:@"%.1f/%.1f",width,height];
+    UIImage *image=[cache objectForKey:key]; if (image) return image;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width,height)];
+    image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        CGContextRef cg=ctx.CGContext;
+        [[UIColor colorWithRed:0.04 green:0.14 blue:0.09 alpha:1] setFill];
+        UIRectFill(CGRectMake(0,0,width,height));
+        CGFloat center=height*0.48;
+        UIBezierPath *wire=[UIBezierPath bezierPath]; wire.lineWidth=0.55;
+        [wire moveToPoint:CGPointMake(0,center)];
+        NSUInteger count=MAX(6,(NSUInteger)(width/16));
+        CGFloat step=width/count;
+        for (NSUInteger i=0;i<count;i++) {
+            [wire addQuadCurveToPoint:CGPointMake((i+1)*step,center) controlPoint:CGPointMake((i+0.5)*step,height*0.88)];
+        }
+        [[UIColor colorWithRed:0.74 green:0.56 blue:0.26 alpha:1] setStroke]; [wire stroke];
+        for (NSUInteger i=0;i<count;i++) {
+            CGFloat x=(i+0.5)*step, y=height*0.56, radius=MIN(1.8,height*0.34);
+            CGContextSaveGState(cg);
+            CGContextSetShadowWithColor(cg,CGSizeZero,MIN(3,height),[UIColor colorWithRed:1 green:0.68 blue:0.20 alpha:0.95].CGColor);
+            [[UIColor colorWithRed:1 green:0.82 blue:0.39 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x-radius,y-radius,radius*2,radius*2)] fill];
+            CGContextRestoreGState(cg);
+            [[UIColor colorWithRed:1 green:0.97 blue:0.80 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x-radius*0.45,y-radius*0.45,radius*0.9,radius*0.9)] fill];
+        }
+        // A small red bow in the center, entirely within the divider.
+        CGFloat mid=width/2, span=MIN(7,height*1.2);
+        UIBezierPath *bow=[UIBezierPath bezierPath];
+        [bow moveToPoint:CGPointMake(mid,center)]; [bow addLineToPoint:CGPointMake(mid-span,0.4)];
+        [bow addLineToPoint:CGPointMake(mid-span,height-0.4)]; [bow closePath];
+        [bow moveToPoint:CGPointMake(mid,center)]; [bow addLineToPoint:CGPointMake(mid+span,0.4)];
+        [bow addLineToPoint:CGPointMake(mid+span,height-0.4)]; [bow closePath];
+        [LEMChristmasRed() setFill]; [bow fill];
+        [[UIColor colorWithRed:0.97 green:0.60 blue:0.33 alpha:1] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(mid-height*0.16,center-height*0.16,height*0.32,height*0.32)] fill];
+    }];
+    if (image) [cache setObject:image forKey:key];
+    return image;
+}
+static BOOL LEMChristmasDividerCandidate(UIView *v, UIWindow *window, CGRect r, BOOL confirmedPage) {
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UIImageView.class] ||
+        [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIScrollView.class] || LEMIsNativeRichText(v)) return NO;
+    if (r.size.width<window.bounds.size.width*0.88 || r.size.height<2 || r.size.height>12 ||
+        CGRectGetMinY(r)<window.safeAreaInsets.top+38 || CGRectGetMaxY(r)>window.bounds.size.height-window.safeAreaInsets.bottom) return NO;
+    NSString *cn=NSStringFromClass(v.class).lowercaseString;
+    NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
+    BOOL named=[cn containsString:@"linecomponent"] || [cn containsString:@"separator"] ||
+        [cn containsString:@"divider"] || [ident containsString:@"separator"] || [ident containsString:@"divider"];
+    BOOL context=confirmedPage;
+    for (UIView *p=v.superview;p && p!=window;p=p.superview) {
+        NSString *name=NSStringFromClass(p.class).lowercaseString;
+        if ([name containsString:@"comment"] || [name containsString:@"progress"] || [name containsString:@"player"] ||
+            [name containsString:@"navigationbar"] || [name containsString:@"tabbar"]) return NO;
+        if ([name containsString:@"newsfeed"] || [name containsString:@"feedstory"] || [name containsString:@"feedunit"] ||
+            [name containsString:@"profile"] || [name containsString:@"timeline"]) context=YES;
+    }
+    if (!context) return NO;
+    if (named) return YES;
+    if (v.subviews.count || v.layer.contents) return NO;
+    UIColor *color=[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
+    if (!color && v.layer.backgroundColor) color=[UIColor colorWithCGColor:v.layer.backgroundColor];
+    CGFloat red=0,g=0,b=0,a=0;
+    if (![color getRed:&red green:&g blue:&b alpha:&a] || a<0.12) return NO;
+    // Old Noel green bands and the current dark theme's muted horizontal bands.
+    return (g>red+0.035 && g>b+0.025 && g<0.45) ||
+        (MAX(red,MAX(g,b))<0.30 && fabs(red-g)<0.16 && fabs(g-b)<0.13);
+}
+static void LEMChristmasClearDividers(void) {
+    for (UIView *v in gLEMChristmasDividers.keyEnumerator.allObjects)
+        [[gLEMChristmasDividers objectForKey:v] removeFromSuperlayer];
+    [gLEMChristmasDividers removeAllObjects];
+}
+static void LEMChristmasApplyDividers(NSArray<UIView *> *nodes, UIWindow *window, BOOL confirmedPage) {
+    if (!FBPEnabled(FBPKeyOLEDDividers) || !FBPEnabled(@"lemChristmasLights")) {LEMChristmasClearDividers(); return;}
+    if (!gLEMChristmasDividers) gLEMChristmasDividers=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<NSValue *> *rects=[NSMutableArray array];
+    for (UIView *v in nodes) {
+        if (v.window!=window || v.hidden || v.alpha<0.05) continue;
+        CGRect r=[v convertRect:v.bounds toView:window];
+        if (!LEMChristmasDividerCandidate(v,window,r,confirmedPage)) continue;
+        BOOL duplicate=NO;
+        for (NSValue *value in rects) if (fabs(CGRectGetMidY(value.CGRectValue)-CGRectGetMidY(r))<3) {duplicate=YES;break;}
+        if (duplicate) continue;
+        [seen addObject:v]; [rects addObject:[NSValue valueWithCGRect:r]];
+        CALayer *decor=[gLEMChristmasDividers objectForKey:v];
+        if (!decor || decor.superlayer!=v.layer || !CGRectEqualToRect(decor.frame,v.bounds)) {
+            [decor removeFromSuperlayer]; decor=[CALayer layer]; decor.frame=v.bounds;
+            UIImage *image=LEMChristmasDividerArt(v.bounds.size.width,v.bounds.size.height);
+            decor.contents=(__bridge id)image.CGImage; decor.contentsScale=image.scale;
+            decor.contentsGravity=kCAGravityResize; decor.zPosition=20;
+            [v.layer addSublayer:decor]; [gLEMChristmasDividers setObject:decor forKey:v];
+        }
+        if (rects.count>=12) break;
+    }
+    for (UIView *v in gLEMChristmasDividers.keyEnumerator.allObjects) if (![seen containsObject:v]) {
+        [[gLEMChristmasDividers objectForKey:v] removeFromSuperlayer];
+        [gLEMChristmasDividers removeObjectForKey:v];
+    }
+}
 static void LEMChristmasClearFrames(void) {
+    LEMChristmasClearDividers();
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects)
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
     [gLEMChristmasFrames removeAllObjects];
@@ -1759,6 +1868,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
     NSMutableArray<UIView *> *stories=[NSMutableArray array];
     NSMutableArray<UIView *> *avatars=[NSMutableArray array];
+    NSMutableArray<UIView *> *visibleNodes=[NSMutableArray array];
     BOOL profileMarker=NO,profileOwnMarker=NO;
     UIView *emptyCover=nil;
     for (NSUInteger i=0;i<queue.count && i<1800;i++) {
@@ -1770,6 +1880,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         CGRect r=[v convertRect:v.bounds toView:window];
         if (CGRectIsEmpty(r) || !CGRectIntersectsRect(window.bounds,r)) continue;
         [queue addObjectsFromArray:v.subviews];
+        [visibleNodes addObject:v];
         NSMutableArray *labels=[NSMutableArray array];
         if (v.accessibilityLabel.length) [labels addObject:v.accessibilityLabel];
         if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) [labels addObject:((UILabel *)v).text];
@@ -1810,6 +1921,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     BOOL confirmed=gLEMConfirmedProfileWindow==window && !CGRectIsNull(gLEMConfirmedProfileNameRect) &&
         !LEMBrandGeometry(gLEMBrandView,window);
     gLEMChristmasProfileVisible=confirmed || (profileMarker && profileOwnMarker && avatars.count>0);
+    LEMChristmasApplyDividers(visibleNodes,window,gLEMChristmasProfileVisible || LEMBrandGeometry(gLEMBrandView,window));
     // Facebook 589 sometimes uses a gradient layer rather than an empty image
     // for its default cover. Decorate only a named cover placeholder without media.
     if (gLEMChristmasProfileVisible && !emptyCover) {
