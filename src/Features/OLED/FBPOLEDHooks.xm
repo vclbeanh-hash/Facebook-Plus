@@ -260,7 +260,14 @@ static BOOL FBPCGColorIsDark(CGColorRef cg) {
 
 /// The tweak's own UI keeps its own colours.
 static BOOL FBPOLEDSkip(UIView *view) {
-    return FBPClassIsOurs([view class]);
+    if (FBPClassIsOurs([view class])) return YES;
+    // Leave the glass host and its descendants to the tab appearance code.
+    // The feed, sheets and other OLED surfaces are unaffected.
+    UIView *ancestor = view;
+    for (NSUInteger depth = 0; ancestor && depth < 12; depth++, ancestor = ancestor.superview) {
+        if ([objc_getAssociatedObject(ancestor, @selector(lemGlassSurfaceMarker)) boolValue]) return YES;
+    }
+    return NO;
 }
 
 /// YES when this view is shown in LIGHT appearance whatever the window is
