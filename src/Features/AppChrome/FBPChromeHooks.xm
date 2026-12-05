@@ -424,7 +424,11 @@ static BOOL LEMProfileMarker(NSString *value) {
         [text isEqualToString:@"thông tin cá nhân"] || [text isEqualToString:@"personal details"] ||
         [text isEqualToString:@"bảng điều khiển"] || [text isEqualToString:@"professional dashboard"];
 }
+static __weak UIWindow *gLEMConfirmedProfileWindow;
+static CGRect gLEMConfirmedProfileNameRect;
 static void LEMApplyProfileDecoration(UIWindow *root) {
+    gLEMConfirmedProfileWindow=nil;
+    gLEMConfirmedProfileNameRect=CGRectNull;
     if (!root || !NSThread.isMainThread) return;
     UIView *accessory = objc_getAssociatedObject(root, &kLEMProfileAccessory);
     if (!FBPEnabled(@"lemProfileDecorationEnabled") ||
@@ -505,6 +509,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         }
     }
     if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
+    gLEMConfirmedProfileWindow=root;
+    gLEMConfirmedProfileNameRect=best;
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     UIImage *customEmoji = LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage();
@@ -1332,11 +1338,12 @@ static BOOL LEMAccentBlue(UIColor *color, UIView *view) {
     UIColor *c=[color resolvedColorWithTraitCollection:view.traitCollection];
     CGFloat r=0,g=0,b=0,a=0;
     return [c getRed:&r green:&g blue:&b alpha:&a] && a>=0.15 &&
-        b>=0.55 && b-r>=0.25 && b-g>=0.06 && g-r>=0.07;
+        b>=0.48 && b-r>=0.20 && b-g>=0.06 && g-r>=0.02;
 }
 static UIColor *LEMAccentRead(UIView *v, NSString *key) {
     if ([key isEqualToString:@"tint"]) return v.tintColor;
     if ([key isEqualToString:@"bg"]) return v.backgroundColor;
+    if ([key isEqualToString:@"layerbg"] && v.layer.backgroundColor) return [UIColor colorWithCGColor:v.layer.backgroundColor];
     if ([key isEqualToString:@"text"] && [v isKindOfClass:UILabel.class]) return ((UILabel *)v).textColor;
     if ([key isEqualToString:@"title"] && [v isKindOfClass:UIButton.class]) return [(UIButton *)v titleColorForState:UIControlStateNormal];
     if ([key isEqualToString:@"border"] && v.layer.borderColor) return [UIColor colorWithCGColor:v.layer.borderColor];
@@ -1345,6 +1352,7 @@ static UIColor *LEMAccentRead(UIView *v, NSString *key) {
 static void LEMAccentWrite(UIView *v, NSString *key, UIColor *c) {
     if ([key isEqualToString:@"tint"]) v.tintColor=c;
     else if ([key isEqualToString:@"bg"]) v.backgroundColor=c;
+    else if ([key isEqualToString:@"layerbg"]) v.layer.backgroundColor=c.CGColor;
     else if ([key isEqualToString:@"text"] && [v isKindOfClass:UILabel.class]) ((UILabel *)v).textColor=c;
     else if ([key isEqualToString:@"title"] && [v isKindOfClass:UIButton.class]) [(UIButton *)v setTitleColor:c forState:UIControlStateNormal];
     else if ([key isEqualToString:@"border"]) v.layer.borderColor=c.CGColor;
@@ -1375,13 +1383,25 @@ static void LEMAccentApply(UIView *v, NSString *key, UIColor *accent) {
     record[key]=@[source,desired];
     if (![current isEqual:desired]) LEMAccentWrite(v,key,desired);
 }
+static NSString *LEMActionText(UIView *v) {
+    NSString *label=LEMNormalizedName(v.accessibilityLabel);
+    if (!label.length && [v isKindOfClass:UIButton.class]) label=LEMNormalizedName(((UIButton *)v).currentTitle);
+    if (!label.length && [v isKindOfClass:UILabel.class]) label=LEMNormalizedName(((UILabel *)v).text);
+    if (!label.length && LEMIsNativeRichText(v)) label=LEMNormalizedName(LEMReadAttributed(v).string);
+    return label;
+}
+static BOOL LEMChristmasProfileAction(NSString *label) {
+    return [@[@"bảng điều khiển",@"professional dashboard",@"tất cả",@"all",@"xem tất cả",@"see all",@"bộ lọc",@"filters",@"filter",@"tạo",@"create",@"chỉnh sửa trang cá nhân",@"edit profile",@"thêm bạn bè",@"add friend",@"tạo tin",@"create story"] containsObject:label];
+}
 static BOOL LEMAccentAction(UIView *v) {
     NSString *label=LEMNormalizedName(v.accessibilityLabel);
     if ([v isKindOfClass:UIButton.class] && !label.length) label=LEMNormalizedName(((UIButton *)v).currentTitle);
     if ([v isKindOfClass:UILabel.class] && !label.length) label=LEMNormalizedName(((UILabel *)v).text);
     if ([@[@"thích",@"bỏ thích",@"like",@"unlike",@"thêm bạn bè",@"thêm bạn",@"add friend",@"add friends",
         @"tạo tin",@"create story",@"create a story"] containsObject:label]) return YES;
+    if (LEMChristmasTheme() && LEMChristmasProfileAction(LEMActionText(v))) return YES;
     NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
+    if (LEMChristmasTheme() && ([ident containsString:@"professional_dashboard"] || [ident containsString:@"profile_filter"])) return YES;
     return [ident containsString:@"like_button"] || [ident containsString:@"like-button"] ||
         [ident containsString:@"add_friend"] || [ident containsString:@"add-friend"] ||
         [ident containsString:@"create_story"] || [ident containsString:@"create-story"];
@@ -1411,6 +1431,31 @@ static UIColor *LEMChristmasActionColor(UIView *v, UIColor *fallback) {
         [ident containsString:@"create_story"] || [ident containsString:@"create-story"]) return LEMChristmasGreen();
     return fallback;
 }
+static NSMapTable<UIView *, NSArray<NSAttributedString *> *> *gLEMChristmasTextPaint;
+static void LEMChristmasRestoreText(UIView *v) {
+    NSArray *pair=[gLEMChristmasTextPaint objectForKey:v];
+    if (pair.count==2 && [LEMReadAttributed(v) isEqualToAttributedString:pair[1]]) LEMWriteAttributed(v,pair[0]);
+    [gLEMChristmasTextPaint removeObjectForKey:v];
+}
+static void LEMChristmasPaintText(UIView *v, UIColor *accent) {
+    if (!LEMIsNativeRichText(v) || !LEMChristmasProfileAction(LEMActionText(v))) return;
+    if (!gLEMChristmasTextPaint) gLEMChristmasTextPaint=[NSMapTable weakToStrongObjectsMapTable];
+    NSAttributedString *current=LEMReadAttributed(v);
+    if (!current.length) return;
+    NSArray *previous=[gLEMChristmasTextPaint objectForKey:v];
+    NSAttributedString *source=previous.count==2 && [current isEqualToAttributedString:previous[1]]?previous[0]:current;
+    NSMutableAttributedString *paint=[source mutableCopy];
+    [source enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0,source.length) options:0
+        usingBlock:^(id value, NSRange range, BOOL *stop) {
+            (void)stop;
+            if ([value isKindOfClass:UIColor.class] && LEMAccentBlue(value,v))
+                [paint addAttribute:NSForegroundColorAttributeName value:accent range:range];
+        }];
+    if ([paint isEqualToAttributedString:source]) return;
+    if (![current isEqualToAttributedString:paint]) LEMWriteAttributed(v,paint);
+    NSAttributedString *actual=LEMReadAttributed(v);
+    if ([actual isEqualToAttributedString:paint]) [gLEMChristmasTextPaint setObject:@[[source copy],[actual copy]] forKey:v];
+}
 static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     if (!gLEMSakuraPaint) gLEMSakuraPaint=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
@@ -1426,17 +1471,29 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
         if ([cn hasPrefix:@"FBPLEM"] || [cn hasPrefix:@"FBPSettings"]) continue;
         BOOL action=LEMAccentAction(v);
         BOOL ring=LEMAccentStoryRing(v);
-        BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class];
+        BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] || LEMIsNativeRichText(v);
+        BOOL profileAction=LEMChristmasTheme() && LEMChristmasProfileAction(LEMActionText(v));
         if (action && (control || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
             rect.size.height<=96 && rect.size.width<=CGRectGetWidth(window.bounds)*0.95) {
             [seen addObject:v];
             UIColor *actionColor=LEMChristmasActionColor(v,accent);
             LEMAccentApply(v,@"tint",actionColor);
             LEMAccentApply(v,@"bg",actionColor);
+            LEMAccentApply(v,@"layerbg",actionColor);
+            if (profileAction) LEMChristmasPaintText(v,LEMChristmasGold());
             if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",actionColor);
             if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",actionColor);
-            // Only template icons / text immediately inside a known button.
-            for (UIView *child in v.subviews) {
+            // Follow only a known action's compact wrappers, never arbitrary content images.
+            NSMutableArray<UIView *> *children=[NSMutableArray arrayWithArray:v.subviews];
+            for (NSUInteger j=0;j<children.count && j<28;j++) {
+                UIView *child=children[j];
+                if (child.hidden || child.bounds.size.height>96 || [child isKindOfClass:UIScrollView.class]) continue;
+                if (profileAction && ![child isKindOfClass:UIImageView.class]) {
+                    [seen addObject:child]; LEMAccentApply(child,@"bg",actionColor);
+                    LEMAccentApply(child,@"layerbg",actionColor);
+                    LEMChristmasPaintText(child,LEMChristmasGold());
+                    [children addObjectsFromArray:child.subviews];
+                }
                 if ([child isKindOfClass:UILabel.class]) {
                     [seen addObject:child]; LEMAccentApply(child,@"text",actionColor);
                 } else if ([child isKindOfClass:UIImageView.class] &&
@@ -1450,6 +1507,8 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects) {
         if (![seen containsObject:v]) LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
     }
+    for (UIView *v in gLEMChristmasTextPaint.keyEnumerator.allObjects)
+        if (!LEMChristmasTheme() || ![seen containsObject:v]) LEMChristmasRestoreText(v);
 }
 // Five notched petals, a pale center and subtle stamens; not a heart silhouette.
 static UIImage *LEMSakuraParticle(NSInteger style) {
@@ -1595,6 +1654,48 @@ static UIImage *LEMChristmasMoonArt(void) {
         }];
     }); return art;
 }
+// Original vector sleigh illustration; transparent background, no moon.
+static UIImage *LEMChristmasSleighArt(void) {
+    static UIImage *art; static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(150,66)];
+        art=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+            CGContextRef cg=ctx.CGContext;
+            UIColor *gold=LEMChristmasGold(), *red=[UIColor colorWithRed:0.85 green:0.09 blue:0.15 alpha:1];
+            UIColor *white=[UIColor colorWithWhite:0.98 alpha:1], *brown=[UIColor colorWithRed:0.65 green:0.35 blue:0.17 alpha:1];
+            [gold setStroke];
+            UIBezierPath *reins=[UIBezierPath bezierPath]; reins.lineWidth=1.3;
+            [reins moveToPoint:CGPointMake(42,27)]; [reins addQuadCurveToPoint:CGPointMake(136,20) controlPoint:CGPointMake(90,36)]; [reins stroke];
+            for (NSUInteger i=0;i<2;i++) {
+                CGContextSaveGState(cg); CGContextTranslateCTM(cg,72+i*38,26-i*7); CGContextRotateCTM(cg,-0.12);
+                [brown setFill];
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-12,-5,23,13)] fill];
+                UIBezierPath *neck=[UIBezierPath bezierPath]; [neck moveToPoint:CGPointMake(5,2)]; [neck addLineToPoint:CGPointMake(11,-12)]; [neck addLineToPoint:CGPointMake(17,-10)]; [neck addLineToPoint:CGPointMake(12,7)]; [neck closePath]; [neck fill];
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(10,-15,15,9)] fill];
+                [brown setStroke]; UIBezierPath *legs=[UIBezierPath bezierPath]; legs.lineWidth=2.6; legs.lineCapStyle=kCGLineCapRound;
+                [legs moveToPoint:CGPointMake(-8,4)]; [legs addLineToPoint:CGPointMake(-15,12)]; [legs addLineToPoint:CGPointMake(-20,12)];
+                [legs moveToPoint:CGPointMake(-3,5)]; [legs addLineToPoint:CGPointMake(-7,15)]; [legs addLineToPoint:CGPointMake(-1,17)];
+                [legs moveToPoint:CGPointMake(8,5)]; [legs addLineToPoint:CGPointMake(15,11)]; [legs addLineToPoint:CGPointMake(19,8)];
+                [legs moveToPoint:CGPointMake(10,3)]; [legs addLineToPoint:CGPointMake(21,5)]; [legs stroke];
+                [gold setStroke]; UIBezierPath *horn=[UIBezierPath bezierPath]; horn.lineWidth=1.6; horn.lineCapStyle=kCGLineCapRound;
+                for (NSUInteger j=0;j<2;j++) {CGFloat x=12+j*5; [horn moveToPoint:CGPointMake(x,-13)]; [horn addLineToPoint:CGPointMake(x-4,-22)]; [horn addLineToPoint:CGPointMake(x-1,-26)]; [horn moveToPoint:CGPointMake(x-3,-20)]; [horn addLineToPoint:CGPointMake(x+3,-22)];} [horn stroke];
+                [red setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(23,-12,4,4)] fill];
+                CGContextRestoreGState(cg);
+            }
+            [red setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(8,30,39,20) cornerRadius:8] fill];
+            [gold setStroke]; UIBezierPath *runner=[UIBezierPath bezierPath]; runner.lineWidth=2.8; runner.lineCapStyle=kCGLineCapRound;
+            [runner moveToPoint:CGPointMake(3,54)]; [runner addQuadCurveToPoint:CGPointMake(53,49) controlPoint:CGPointMake(45,60)]; [runner addQuadCurveToPoint:CGPointMake(52,44) controlPoint:CGPointMake(58,46)]; [runner stroke];
+            [gold setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(10,20,15,15) cornerRadius:3] fill];
+            [red setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(26,14,16,25)] fill];
+            [[UIColor colorWithRed:1 green:0.76 blue:0.59 alpha:1] setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(29,9,12,12)] fill];
+            [white setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(31,16,12,10)] fill];
+            [LEMChristmasHat() drawInRect:CGRectMake(24,0,22,16.5)];
+            [red setStroke]; UIBezierPath *arm=[UIBezierPath bezierPath]; arm.lineWidth=5; arm.lineCapStyle=kCGLineCapRound;
+            [arm moveToPoint:CGPointMake(36,23)]; [arm addLineToPoint:CGPointMake(45,27)]; [arm stroke];
+            [gold setFill]; for (NSUInteger i=0;i<5;i++) {CGFloat x=7+i*9,y=60+(i%2)*3; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,2,2)] fill];}
+        }];
+    }); return art;
+}
 static void LEMChristmasClearFrames(void) {
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects)
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
@@ -1698,13 +1799,16 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             [stories addObject:v];
         }
         if (r.size.width>=width*0.27 && r.size.width<=width*0.53 &&
-            fabs(r.size.width-r.size.height)<6 &&
+            fabs(r.size.width-r.size.height)<12 &&
             fabs(CGRectGetMidX(r)-width/2)<width*0.13 && CGRectGetMinY(r)>window.safeAreaInsets.top &&
-            CGRectGetMaxY(r)<height*0.48 && v.layer.cornerRadius>=r.size.width*0.38 &&
+            CGRectGetMaxY(r)<height*0.54 &&
             ([v isKindOfClass:UIImageView.class] || [cn.lowercaseString containsString:@"image"] ||
-             [cn.lowercaseString containsString:@"avatar"])) [avatars addObject:v];
+             [cn.lowercaseString containsString:@"avatar"] || [cn.lowercaseString containsString:@"profilepicture"] ||
+             v.layer.cornerRadius>=r.size.width*0.38 || v.layer.mask)) [avatars addObject:v];
     }
-    gLEMChristmasProfileVisible=profileMarker && profileOwnMarker && avatars.count>0;
+    BOOL confirmed=gLEMConfirmedProfileWindow==window && !CGRectIsNull(gLEMConfirmedProfileNameRect) &&
+        !LEMBrandGeometry(gLEMBrandView,window);
+    gLEMChristmasProfileVisible=confirmed || (profileMarker && profileOwnMarker && avatars.count>0);
     // Only a confirmed empty profile cover, never an existing user image.
     if (!gLEMChristmasProfileVisible) emptyCover=nil;
     if (gLEMChristmasEmptyCover!=emptyCover || (emptyCover && !CGRectEqualToRect(gLEMChristmasCoverArt.frame,emptyCover.bounds))) {
@@ -1736,6 +1840,8 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     if (gLEMChristmasProfileVisible) {
         UIView *best=nil; CGFloat largest=0;
         for (UIView *v in avatars) {
+            CGRect r=[v convertRect:v.bounds toView:window];
+            if (confirmed && (CGRectGetMaxY(r)>CGRectGetMinY(gLEMConfirmedProfileNameRect)+12 || CGRectGetMinY(gLEMConfirmedProfileNameRect)-CGRectGetMaxY(r)>100)) continue;
             CGFloat area=v.bounds.size.width*v.bounds.size.height;
             if (area>largest) {largest=area;best=v;}
         }
@@ -1750,11 +1856,11 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         CGRect r=[logo convertRect:logo.bounds toView:window];
         CGFloat left=CGRectGetMaxX(r)+6, right=width*0.77, available=right-left;
         if (available>=48) {
-            CGFloat w=MIN(75,available),h=MIN(42,w*0.76);
+            CGFloat w=MIN(105,available),h=w*0.44;
             CGRect frame=CGRectMake(left+(available-w)/2,CGRectGetMidY(r)-h/2,w,h);
             if (!gLEMChristmasMoon || gLEMChristmasMoon.superview!=window) {
                 [gLEMChristmasMoon removeFromSuperview];
-                UIImageView *moon=[[UIImageView alloc] initWithImage:LEMChristmasMoonArt()];
+                UIImageView *moon=[[UIImageView alloc] initWithImage:LEMChristmasSleighArt()];
                 moon.userInteractionEnabled=NO; moon.accessibilityElementsHidden=YES;
                 moon.accessibilityIdentifier=@"lem-christmas-moon"; moon.contentMode=UIViewContentModeScaleAspectFit;
                 [window addSubview:moon]; gLEMChristmasMoon=moon;
@@ -1768,6 +1874,7 @@ static void LEMRefreshSakuraEffects(UIWindow *window) {
     BOOL enabled=window && FBPEnabled(@"lemStudioSakura") &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     if (!enabled || !FBPEnabled(@"lemSakuraAccent") || window!=gLEMSakuraWindow) {
+        for (UIView *v in gLEMChristmasTextPaint.keyEnumerator.allObjects) LEMChristmasRestoreText(v);
         for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects)
             LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
     }
