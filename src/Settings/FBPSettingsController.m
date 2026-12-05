@@ -717,15 +717,6 @@ static NSDictionary *FBPSwitchRow(NSString *key, NSString *title, NSString *desc
 // A switch that asks for confirmation the moment it is turned on. `alertTitle` /
 // `alertMessage` / `confirmButton` are the alert's text; cancelling leaves the
 // switch off and writes nothing (see fbpToggleSwitch:).
-static NSDictionary *FBPSwitchRowConfirm(NSString *key, NSString *title, NSString *desc,
-                                         NSString *icon, NSString *alertTitle,
-                                         NSString *alertMessage, NSString *confirmButton) {
-    NSMutableDictionary *row = [FBPSwitchRow(key, title, desc, icon) mutableCopy];
-    row[kRowConfirm] = @{ @"title"   : alertTitle   ?: @"",
-                          @"message" : alertMessage ?: @"",
-                          @"confirm" : confirmButton ?: @"" };
-    return row;
-}
 static NSDictionary *FBPActionRow(NSString *action, NSString *title, NSString *desc,
                                   NSString *icon, BOOL danger) {
     NSMutableDictionary *row = [@{ kRowType : kTypeAction, kRowKey : action,
@@ -776,19 +767,6 @@ static NSDictionary *FBPDownloadManagerRow(void) {
 
 // The Facebook Plus unlock-method picker. Shows the current mode as its trailing
 // value; tapping it opens an action sheet (see plusModeTapped).
-static NSDictionary *FBPPlusModeRow(void) {
-    NSMutableDictionary *row =
-        [FBPActionRow(kActionPlusMode, FBPL(@"row.plusmode.title"),
-                      nil, @"crown.fill", NO) mutableCopy];
-    BOOL trial = [[FBPPrefs.shared stringForKey:FBPKeyMetaPlusMode] isEqualToString:@"trial"];
-    row[kRowValue] = trial ? FBPL(@"row.plusmode.trial") : FBPL(@"row.plusmode.direct");
-    // The method only means something while Facebook Plus is on: with the
-    // toggle off, every gate in FBPPlusHooks.xm declines whichever mode is
-    // stored. Offering the picker there invites a change that does nothing, so
-    // it is frozen instead — muted, and not tappable.
-    if (!FBPEnabled(FBPKeyMetaPlus)) row[kRowDisabled] = @YES;
-    return row;
-}
 
 // The automatic-sweep schedule. Shows the chosen setting as its trailing value;
 // tapping it opens an action sheet (see presentCacheSchedulePicker).
