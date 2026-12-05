@@ -1556,6 +1556,9 @@ static void LEMShowPetals(UIWindow *window) {
 // Artwork is local and non-interactive; the original avatar / story pixels remain intact.
 static NSMapTable<UIView *, CALayer *> *gLEMChristmasFrames;
 static UIView *gLEMChristmasMoon;
+static __weak UIView *gLEMChristmasEmptyCover;
+static CALayer *gLEMChristmasCoverArt;
+static char kLEMChristmasAvatarFlag;
 static BOOL gLEMChristmasProfileVisible;
 static UIImage *LEMChristmasMoonArt(void) {
     static UIImage *art; static dispatch_once_t once;
@@ -1597,15 +1600,16 @@ static void LEMChristmasClearFrames(void) {
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
     [gLEMChristmasFrames removeAllObjects];
     [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil;
+    [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=nil;
     gLEMChristmasProfileVisible=NO;
 }
 static void LEMChristmasFrame(UIView *v, BOOL avatar) {
     CALayer *old=[gLEMChristmasFrames objectForKey:v];
     CGRect bounds=v.bounds;
-    if (old && CGRectEqualToRect(old.frame,bounds) && [[old valueForKey:@"lemAvatar"] boolValue]==avatar) return;
+    if (old && CGRectEqualToRect(old.frame,bounds) && [objc_getAssociatedObject(old,&kLEMChristmasAvatarFlag) boolValue]==avatar) return;
     [old removeFromSuperlayer];
     CALayer *dec=[CALayer layer]; dec.frame=bounds; dec.zPosition=10;
-    [dec setValue:@(avatar) forKey:@"lemAvatar"];
+    objc_setAssociatedObject(dec,&kLEMChristmasAvatarFlag,@(avatar),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGFloat w=CGRectGetWidth(bounds),h=CGRectGetHeight(bounds);
     CAShapeLayer *ring=[CAShapeLayer layer]; ring.frame=dec.bounds;
     CGFloat radius=avatar?MIN(w,h)/2:MAX(8,MIN(15,v.layer.cornerRadius));
@@ -1654,6 +1658,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     NSMutableArray<UIView *> *stories=[NSMutableArray array];
     NSMutableArray<UIView *> *avatars=[NSMutableArray array];
     BOOL profileMarker=NO,profileOwnMarker=NO;
+    UIView *emptyCover=nil;
     for (NSUInteger i=0;i<queue.count && i<1800;i++) {
         UIView *v=queue[i];
         if (v.hidden || v.alpha<0.05 || v==gLEMPetalOverlay || v==gLEMChristmasMoon ||
@@ -1677,6 +1682,16 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             if ([label isEqualToString:@"bảng điều khiển"] || [label isEqualToString:@"professional dashboard"] ||
                 [label isEqualToString:@"đang nghĩ về..."] || [label isEqualToString:@"thinking about..."]) profileOwnMarker=YES;
         }
+        if ([v isKindOfClass:UIImageView.class] && !((UIImageView *)v).image &&
+            r.size.width>=width*0.88 && r.size.height>=height*0.15 && r.size.height<=height*0.38 &&
+            CGRectGetMinY(r)<window.safeAreaInsets.top+35) {
+            for (UIView *p=v;p && p!=window;p=p.superview) {
+                NSString *n=NSStringFromClass(p.class).lowercaseString;
+                NSString *ident=p.accessibilityIdentifier.lowercaseString ?: @"";
+                if ([n containsString:@"coverphoto"] || [n containsString:@"profilecover"] ||
+                    [ident containsString:@"cover_photo"] || [ident containsString:@"coverphoto"]) {emptyCover=v;break;}
+            }
+        }
         if (r.size.width>=width*0.20 && r.size.width<=width*0.42 &&
             r.size.height>=r.size.width*1.4 && r.size.height<=height*0.43 &&
             v.layer.cornerRadius>=5 && LEMChristmasStoryAncestor(v)) {
@@ -1690,6 +1705,20 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
              [cn.lowercaseString containsString:@"avatar"])) [avatars addObject:v];
     }
     gLEMChristmasProfileVisible=profileMarker && profileOwnMarker && avatars.count>0;
+    // Only a confirmed empty profile cover, never an existing user image.
+    if (!gLEMChristmasProfileVisible) emptyCover=nil;
+    if (gLEMChristmasEmptyCover!=emptyCover || (emptyCover && !CGRectEqualToRect(gLEMChristmasCoverArt.frame,emptyCover.bounds))) {
+        [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=emptyCover;
+        if (emptyCover) {
+            CAGradientLayer *sky=[CAGradientLayer layer]; sky.frame=emptyCover.bounds;
+            sky.colors=@[(id)LEMThemeColor(@"#210709",0x210709).CGColor,(id)LEMThemeColor(@"#59191D",0x59191D).CGColor];
+            CALayer *scene=[CALayer layer]; scene.contents=(__bridge id)LEMChristmasMoonArt().CGImage;
+            scene.contentsGravity=kCAGravityResizeAspect;
+            CGFloat w=MIN(sky.bounds.size.width*0.7,sky.bounds.size.height*1.3);
+            scene.frame=CGRectMake((sky.bounds.size.width-w)/2,0,w,sky.bounds.size.height);
+            [sky addSublayer:scene]; [emptyCover.layer addSublayer:sky]; gLEMChristmasCoverArt=sky;
+        }
+    }
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
     NSMutableArray<NSValue *> *rects=[NSMutableArray array];
     if (!gLEMChristmasProfileVisible && LEMBrandGeometry(gLEMBrandView,window)) {
@@ -1721,7 +1750,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         CGRect r=[logo convertRect:logo.bounds toView:window];
         CGFloat left=CGRectGetMaxX(r)+6, right=width*0.77, available=right-left;
         if (available>=48) {
-            CGFloat w=MIN(75,available),h=w*0.76;
+            CGFloat w=MIN(75,available),h=MIN(42,w*0.76);
             CGRect frame=CGRectMake(left+(available-w)/2,CGRectGetMidY(r)-h/2,w,h);
             if (!gLEMChristmasMoon || gLEMChristmasMoon.superview!=window) {
                 [gLEMChristmasMoon removeFromSuperview];
