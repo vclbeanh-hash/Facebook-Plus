@@ -1396,7 +1396,18 @@ static NSString *LEMActionText(UIView *v) {
     return label;
 }
 static BOOL LEMChristmasProfileAction(NSString *label) {
-    return [@[@"bảng điều khiển",@"professional dashboard",@"tất cả",@"all",@"xem tất cả",@"see all",@"bộ lọc",@"filters",@"filter",@"tạo",@"create",@"chỉnh sửa trang cá nhân",@"edit profile",@"thêm bạn bè",@"add friend",@"tạo tin",@"create story"] containsObject:label];
+    return [@[@"bảng điều khiển",@"professional dashboard",@"tất cả",@"all",@"xem tất cả",@"see all",@"bộ lọc",@"filters",@"filter",@"tạo",@"create",@"chỉnh sửa trang cá nhân",@"edit profile",@"thêm bạn bè",@"add friend",@"tạo tin",@"create story",@"tham gia",@"join"] containsObject:label];
+}
+static BOOL LEMChristmasAXAction(UIView *v) {
+    if (!LEMChristmasTheme() || v.bounds.size.height>80 || v.bounds.size.height<12 ||
+        v.bounds.size.width<25 || v.bounds.size.width>260) return NO;
+    NSArray *elements=v.accessibilityElements;
+    if (![elements isKindOfClass:NSArray.class] || elements.count>8) return NO;
+    for (id e in elements) if ([e respondsToSelector:@selector(accessibilityLabel)]) {
+        NSString *label=LEMNormalizedName([e accessibilityLabel]);
+        if (LEMChristmasProfileAction(label) || [@[@"tham gia",@"join"] containsObject:label]) return YES;
+    }
+    return NO;
 }
 static BOOL LEMAccentAction(UIView *v) {
     NSString *label=LEMNormalizedName(v.accessibilityLabel);
@@ -1477,14 +1488,33 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
         BOOL action=LEMAccentAction(v);
         BOOL ring=LEMAccentStoryRing(v);
         BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] || LEMIsNativeRichText(v);
-        BOOL profileAction=LEMChristmasTheme() && LEMChristmasProfileAction(LEMActionText(v));
-        if (action && (control || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
+        BOOL axAction=LEMChristmasAXAction(v);
+        BOOL profileAction=LEMChristmasTheme() && (LEMChristmasProfileAction(LEMActionText(v)) || axAction);
+        if ((action || axAction) && (control || profileAction || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
             rect.size.height<=96 && rect.size.width<=CGRectGetWidth(window.bounds)*0.95) {
             [seen addObject:v];
             UIColor *actionColor=LEMChristmasActionColor(v,accent);
+            // A rich-text action often lives inside an unlabelled button wrapper.
+            // Only walk compact, same-position ancestors; never recolor the post.
+            if (profileAction) {
+                for (UIView *p=v.superview;p && p!=window;p=p.superview) {
+                    CGRect pr=[p convertRect:p.bounds toView:window];
+                    if (pr.size.height>72 || pr.size.width>window.bounds.size.width*0.72 ||
+                        pr.size.width>MAX(85,rect.size.width+72) || pr.size.height>rect.size.height+38 ||
+                        [p isKindOfClass:UIScrollView.class]) break;
+                    UIColor *bg=LEMAccentRead(p,@"bg");
+                    UIColor *layerBG=LEMAccentRead(p,@"layerbg");
+                    if (LEMAccentBlue(bg,p) || LEMAccentBlue(layerBG,p) || [gLEMSakuraPaint objectForKey:p]) {
+                        [seen addObject:p];
+                        // UIView.backgroundColor and layer.backgroundColor may share storage.
+                        // Touch the view first; only use layer fallback if no view color.
+                        LEMAccentApply(p,bg?@"bg":@"layerbg",actionColor);
+                        break;
+                    }
+                }
+            }
             LEMAccentApply(v,@"tint",actionColor);
-            LEMAccentApply(v,@"bg",actionColor);
-            LEMAccentApply(v,@"layerbg",actionColor);
+            LEMAccentApply(v,v.backgroundColor?@"bg":@"layerbg",actionColor);
             if (profileAction) LEMChristmasPaintText(v,LEMChristmasGold());
             if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",actionColor);
             if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",actionColor);
@@ -1494,8 +1524,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
                 UIView *child=children[j];
                 if (child.hidden || child.bounds.size.height>96 || [child isKindOfClass:UIScrollView.class]) continue;
                 if (profileAction && ![child isKindOfClass:UIImageView.class]) {
-                    [seen addObject:child]; LEMAccentApply(child,@"bg",actionColor);
-                    LEMAccentApply(child,@"layerbg",actionColor);
+                    [seen addObject:child]; LEMAccentApply(child,child.backgroundColor?@"bg":@"layerbg",actionColor);
                     LEMChristmasPaintText(child,LEMChristmasGold());
                     [children addObjectsFromArray:child.subviews];
                 }
@@ -1514,6 +1543,17 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     }
     for (UIView *v in gLEMChristmasTextPaint.keyEnumerator.allObjects)
         if (!LEMChristmasTheme() || ![seen containsObject:v]) LEMChristmasRestoreText(v);
+    static CFAbsoluteTime lastAccentLog=0;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (LEMChristmasTheme() && now-lastAccentLog>12) {
+        lastAccentLog=now;
+        NSMutableArray *classes=[NSMutableArray array];
+        for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects) {
+            if (classes.count>=12) break;
+            [classes addObject:NSStringFromClass(v.class)];
+        }
+        FBPTraceLine(@"[LEM Noel] accents=%lu rich=%lu classes=%@",(unsigned long)gLEMSakuraPaint.count,(unsigned long)gLEMChristmasTextPaint.count,[classes componentsJoinedByString:@"; "]);
+    }
 }
 // Five notched petals, a pale center and subtle stamens; not a heart silhouette.
 static UIImage *LEMSakuraParticle(NSInteger style) {
