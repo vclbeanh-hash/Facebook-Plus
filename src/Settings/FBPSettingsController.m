@@ -1420,7 +1420,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
 }
 - (void)pickEmoji {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Emoji nguyên bản"
-        message:@"Nhập 1 emoji. Emoji trang trí có sẵn dùng cạnh tên; ký hiệu khác lưu vào kho xem trước."
+        message:@"Nhập 1 emoji từ bàn phím, ví dụ 😂 🐰 😍. Emoji trang trí tương thích sẽ hiện cạnh tên, ảnh và ký hiệu khác chỉ xem trước."
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder=@"🐰";
@@ -1440,7 +1440,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
             [FBPPrefs.shared commit];
             [weakSelf refreshPreview];
         } else {
-            [weakSelf importFinished:LEMIconSave(LEMRenderEmoji(value))];
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf customMessage:@"Emoji này chưa hỗ trợ cạnh tên. Hãy chọn emoji cảm xúc, động vật, hoa hoặc trái tim từ bàn phím."]; });
         }
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1517,7 +1517,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     UIImage *image = imported ?: emoji ?: [UIImage systemImageNamed:model[@"symbol"]];
     BOOL originalColor = imported != nil || emoji != nil;
     self.palette.enabled = !originalColor;
-    self.customStatus.text = imported ? @"Ảnh màu gốc • Chỉ xem trước Demo. Icon cạnh tên vẫn giữ lựa chọn cũ." :
+    self.customStatus.text = imported ? @"Ảnh màu gốc • Chỉ xem trước Demo. Muốn đổi icon cạnh tên, hãy chọn Emoji nguyên bản." :
         emoji ? @"Emoji màu gốc • Có thể hiện cạnh tên trên giao diện tương thích." :
         @"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo.";
     self.badgeView.image = image ?: [UIImage systemImageNamed:@"star.fill"];
