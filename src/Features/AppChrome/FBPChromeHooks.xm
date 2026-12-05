@@ -3,6 +3,7 @@
 #import "FBPlus.h"
 #import "FBPPrefs.h"
 #import "LEMCustomBadge.h"
+#import "LEMStudio.h"
 #import "FBPHeaders.h"
 #import "FBPTrace.h"
 #import "FBPResources.h"
@@ -134,8 +135,9 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
         glass.effect = LEMTabEffect(pure);
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    tint.backgroundColor = [(dark ? UIColor.blackColor : UIColor.whiteColor)
-        colorWithAlphaComponent:(1.0 - transparency) * (pure && nativeTab ? 0.15 : 0.45)];
+    UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
+    tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
+        (LEMStudioThemeEnabled() ? 0.65 : (pure && nativeTab ? 0.15 : 0.45))];
 }
 static void LEMApplyGlass(UIView *bar) {
     LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
@@ -297,9 +299,9 @@ static void FBPApplyTabBarGlass(UIView *bar) {
         glass.effect = LEMTabEffect(pure);
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    glass.contentView.backgroundColor =
-        [(dark ? UIColor.blackColor : UIColor.whiteColor)
-            colorWithAlphaComponent:(1.0 - transparency) * (pure ? 0.12 : 0.45)];
+    UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
+    glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
+        (LEMStudioThemeEnabled() ? 0.65 : (pure ? 0.12 : 0.45))];
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -448,7 +450,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
-    UIImage *customEmoji = LEMDecorativeEmojiImage();
+    UIImage *customEmoji = LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage();
     BOOL labeled = selected == 5 && !customEmoji;
     CGFloat width = size + (labeled ? 39.0 : 0.0);
     CGFloat gap = MAX(0.0, MIN(32.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
@@ -535,6 +537,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if (!CGRectEqualToRect(accessory.frame, localFrame)) accessory.frame = localFrame;
     accessory.hidden = NO;
     [host bringSubviewToFront:accessory];
+    if (selected >= 6 || selected == 3 || selected == 4 || customEmoji) LEMStudioAnimate(image);
+    else [image.layer removeAnimationForKey:@"lem.studio.motion"];
 }
 // Feed/comment decorations are limited to non-verification symbols.
 static NSString *LEMDecorativeSymbol(NSInteger index) {
@@ -853,6 +857,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     badge.layer.shadowOpacity=FBPEnabled(@"lemBadgePreviewGlow")?0.5:0;
                     badge.layer.shadowRadius=4;badge.layer.shadowOffset=CGSizeZero;
                     badge.hidden=NO;
+                    LEMStudioAnimate(badge);
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     used++;
                 } else { noSpace++; }
@@ -1063,11 +1068,49 @@ static void FBPReportWordmarkMiss(UIView *bar) {
 /// another walk, and a bar with no wordmark in it is re-examined once a second
 /// rather than on every layout pass.
 static __weak UIView *gFBPWordmarkTarget = nil;
+static __weak UIImageView *gLEMBrandImage = nil;
+static char kLEMBrandOriginal, kLEMBrandApplied;
+static void LEMStudioBrand(UIImageView *logo) {
+    if (!logo || !logo.window || CGRectIsEmpty(logo.bounds)) return;
+    UIImage *applied = objc_getAssociatedObject(logo,&kLEMBrandApplied);
+    UIImage *original = objc_getAssociatedObject(logo,&kLEMBrandOriginal);
+    if (applied && logo.image != applied) { original=logo.image; objc_setAssociatedObject(logo,&kLEMBrandOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (!FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding")) {
+        if (applied && logo.image == applied) logo.image=original;
+        objc_setAssociatedObject(logo,&kLEMBrandApplied,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(logo,&kLEMBrandOriginal,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    NSString *name = [FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
+    name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!name.length || name.length>24) name=@"lembook";
+    if (!original && !applied) { original=logo.image; objc_setAssociatedObject(logo,&kLEMBrandOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    CGSize sz=logo.bounds.size;
+    if (sz.width<20 || sz.width>400 || sz.height<8 || sz.height>70) return;
+    UIColor *color = LEMStudioThemeEnabled() ? LEMStudioColor() : UIColor.labelColor;
+    static NSCache<NSString *,UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache=[[NSCache alloc] init]; cache.countLimit=20; });
+    NSString *sig=[NSString stringWithFormat:@"%@/%@/%.1fx%.1f/%ld",name,[FBPPrefs.shared stringForKey:@"lemStudioColor"],sz.width,sz.height,(long)logo.traitCollection.userInterfaceStyle];
+    UIImage *img=[cache objectForKey:sig];
+    if (!img) {
+        UIFont *font=[UIFont systemFontOfSize:sz.height*0.83 weight:UIFontWeightHeavy];
+        CGSize m=[name sizeWithAttributes:@{NSFontAttributeName:font}];
+        if (m.width>sz.width) font=[font fontWithSize:font.pointSize*sz.width/m.width];
+        NSDictionary *attrs=@{NSFontAttributeName:font,NSForegroundColorAttributeName:[color resolvedColorWithTraitCollection:logo.traitCollection]};
+        m=[name sizeWithAttributes:attrs];
+        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:sz];
+        img=[[r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){ [name drawAtPoint:CGPointMake(0,(sz.height-m.height)/2) withAttributes:attrs]; }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        [cache setObject:img forKey:sig];
+    }
+    if (logo.image != img) logo.image=img;
+    objc_setAssociatedObject(logo,&kLEMBrandApplied,img,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static CFAbsoluteTime gFBPWordmarkSearchedAt = 0;
 
 static void FBPAttachWordmarkGesture(UIView *bar) {
     UIView *attached = gFBPWordmarkTarget;
-    if (attached && attached.window) return;
+    if (attached && attached.window && gLEMBrandImage.window) { LEMStudioBrand(gLEMBrandImage); return; }
 
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - gFBPWordmarkSearchedAt < 1.0) return;
@@ -1090,6 +1133,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 
     // The image view is non-interactive; its wrapper carries touches and is sized
     // to the wordmark. Fall back to the image view itself if it has no superview.
+    if ([logo isKindOfClass:UIImageView.class]) { gLEMBrandImage=(UIImageView *)logo; LEMStudioBrand(gLEMBrandImage); }
     UIView *target = logo.superview ?: logo;
     target.userInteractionEnabled = YES;
     FBPAttachSettingsGesture(target);
