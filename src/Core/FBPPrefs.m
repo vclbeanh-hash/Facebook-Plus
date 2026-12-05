@@ -35,6 +35,13 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
             if (!oldSakura) [_defaults setBool:NO forKey:@"lemSakuraPetals"];
             [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
         }
+        // Migrate only the exact old Christmas preset, not a custom palette.
+        if ([saved[@"lemThemeName"] isEqual:@"Noel 🎄"] &&
+            [saved[@"lemThemeBase"] isEqual:@"#0D2019"] &&
+            [saved[@"lemThemeCard"] isEqual:@"#382025"]) {
+            [_defaults setObject:@"#210C0F" forKey:@"lemThemeBase"];
+            [_defaults setObject:@"#38161B" forKey:@"lemThemeCard"];
+        }
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
