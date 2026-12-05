@@ -1013,6 +1013,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 @property(nonatomic,strong) UILabel *previewName;
 @property(nonatomic,strong) UISwitch *glowSwitch;
 @property(nonatomic,strong) UISwitch *profileSwitch;
+@property(nonatomic,strong) UISwitch *everywhereSwitch;
 @property(nonatomic,strong) UITextField *profileName;
 @property(nonatomic,strong) NSArray<UIButton *> *choices;
 @property(nonatomic) NSInteger selected;
@@ -1195,6 +1196,19 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [self.profileSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
     [profileRow addArrangedSubview:self.profileSwitch];
     [stack addArrangedSubview:profileRow];
+    UIStackView *allRow = [[UIStackView alloc] init];
+    allRow.alignment = UIStackViewAlignmentCenter;
+    allRow.spacing = 10;
+    [allRow addArrangedSubview:[self label:@"Bài viết và bình luận (Beta)" size:16 bold:NO]];
+    [allRow addArrangedSubview:[[UIView alloc] init]];
+    self.everywhereSwitch = [[UISwitch alloc] init];
+    self.everywhereSwitch.on = FBPEnabled(@"lemBadgeEverywhere");
+    [self.everywhereSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
+    [allRow addArrangedSubview:self.everywhereSwitch];
+    [stack addArrangedSubview:allRow];
+    UILabel *scopeHint = [self label:@"Chỉ icon trang trí. Dấu tích Demo vẫn giới hạn ở trang cá nhân. Tên nằm trong dòng trạng thái dài chỉ được trang trí nếu lớp chữ hỗ trợ." size:13 bold:NO];
+    scopeHint.textColor = UIColor.secondaryLabelColor;
+    [stack addArrangedSubview:scopeHint];
     self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     self.palette.selectedSegmentIndex = MAX(0, MIN(4, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
     self.sizeSlider.value = MAX(12, MIN(30, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
@@ -1228,6 +1242,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     if (name.length == 0) [self.profileSwitch setOn:NO animated:YES];
     [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
     [FBPPrefs.shared setBool:self.profileSwitch.on forKey:@"lemProfileDecorationEnabled"];
+    [FBPPrefs.shared setBool:self.everywhereSwitch.on forKey:@"lemBadgeEverywhere"];
     [FBPPrefs.shared commit];
 }
 - (void)resetPreview {
