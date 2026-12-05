@@ -92,6 +92,13 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemGlassEnabled"     : @YES,
         @"lemGlassTransparency": @0.70,
         @"lemSmartPerformance" : @YES,
+        @"lemPureGlass"        : @YES,
+        @"lemGlassComments"    : @NO,
+        @"lemHideReelsTab"     : @NO,
+        @"lemHideGroupsTab"    : @NO,
+        @"lemHideMarketplaceTab": @NO,
+        @"lemHideFriendsTab"   : @NO,
+        @"lemFaceIDLock"       : @NO,
     };
 }
 
