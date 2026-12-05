@@ -103,6 +103,8 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemBadgePreviewPalette": @0,
         @"lemBadgePreviewSize" : @19,
         @"lemBadgePreviewGlow" : @NO,
+        @"lemBadgeGap"         : @14,
+        @"lemBadgeVertical"    : @0,
         @"lemProfileDecorationEnabled": @NO,
         @"lemProfileDecorationName": @"",
     };
