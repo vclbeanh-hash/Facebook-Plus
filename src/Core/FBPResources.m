@@ -2,6 +2,7 @@
 
 #import "FBPResources.h"
 #import "FBPPrefs.h"
+#import "LEMStudio.h"
 
 #import <dlfcn.h>
 
@@ -124,7 +125,7 @@ static BOOL LEMSettingsSakura(void) {
 }
 
 UIColor *FBPTintColor(void) {
-    if (LEMSettingsSakura()) return [UIColor colorWithRed:245.0/255 green:138.0/255 blue:179.0/255 alpha:1];
+    if (LEMSettingsSakura()) return LEMStudioColor();
     static UIColor *tint;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -134,11 +135,11 @@ UIColor *FBPTintColor(void) {
 }
 
 UIColor *FBPPanelColor(void) {
-    return LEMSettingsSakura() ? [UIColor colorWithRed:22.0/255 green:14.0/255 blue:24.0/255 alpha:1] : UIColor.blackColor;
+    return LEMSettingsSakura() ? LEMThemeSurface(0) : UIColor.blackColor;
 }
 
 UIColor *FBPCardColor(void) {
-    if (LEMSettingsSakura()) return [UIColor colorWithRed:37.0/255 green:25.0/255 blue:37.0/255 alpha:1];
+    if (LEMSettingsSakura()) return LEMThemeSurface(1);
     static UIColor *card;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
