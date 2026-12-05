@@ -28,6 +28,10 @@
 #import <Security/Security.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Photos/Photos.h>
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ImageIO/ImageIO.h>
+#import "LEMCustomBadge.h"
 
 // The tweak's version is injected from the control file at build time
 // (-DFBP_VERSION in the Makefile), so it is never hardcoded here.
@@ -996,7 +1000,123 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 
 // LEM's isolated badge design preview. Never changes a Facebook account,
 // profile view, verification property, network request or entitlement.
-@interface FBPLEMBadgePreviewController : UIViewController
+// Imported artwork stays in a separately labeled preview library. Never
+// forward imported images to the live Facebook presentation hooks.
+static NSURL *LEMIconFolder(void) {
+    NSURL *base = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
+        inDomains:NSUserDomainMask] firstObject];
+    NSURL *folder = [base URLByAppendingPathComponent:@"LEMCustomIcons" isDirectory:YES];
+    if (folder) [[NSFileManager defaultManager] createDirectoryAtURL:folder
+        withIntermediateDirectories:YES attributes:nil error:NULL];
+    return folder;
+}
+static NSURL *LEMIconURL(NSString *identifier) {
+    if (!identifier.length || ![[NSUUID alloc] initWithUUIDString:identifier]) return nil;
+    return [LEMIconFolder() URLByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"png"]];
+}
+static UIImage *LEMIconRead(NSString *identifier) {
+    NSURL *url = LEMIconURL(identifier);
+    return url ? [[UIImage imageWithContentsOfFile:url.path] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] : nil;
+}
+static NSString *LEMIconSave(UIImage *image) {
+    NSData *png = image ? UIImagePNGRepresentation(image) : nil;
+    if (!png.length) return nil;
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    NSURL *url = LEMIconURL(identifier);
+    return url && [png writeToURL:url options:NSDataWritingAtomic error:NULL] ? identifier : nil;
+}
+static UIImage *LEMIconDecode(NSURL *url) {
+    if (!url) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@256,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES};
+    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!thumbnail) return nil;
+    UIImage *image = [UIImage imageWithCGImage:thumbnail];
+    CGImageRelease(thumbnail);
+    return image;
+}
+
+@interface FBPLEMIconLibraryController : UITableViewController
+@property(nonatomic,strong) NSMutableArray<NSString *> *identifiers;
+@property(nonatomic,copy) void (^onSelect)(NSString *);
+@property(nonatomic,copy) void (^onDelete)(NSString *);
+@end
+@implementation FBPLEMIconLibraryController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Kho icon • Demo";
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.identifiers = [NSMutableArray array];
+    NSURL *folder = LEMIconFolder();
+    NSArray<NSURL *> *files = folder ? [[NSFileManager defaultManager]
+        contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLContentModificationDateKey]
+        options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL] : @[];
+    files = [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a,NSURL *b) {
+        NSDate *ad=nil,*bd=nil;
+        [a getResourceValue:&ad forKey:NSURLContentModificationDateKey error:NULL];
+        [b getResourceValue:&bd forKey:NSURLContentModificationDateKey error:NULL];
+        return [(bd ?: NSDate.distantPast) compare:(ad ?: NSDate.distantPast)];
+    }];
+    for (NSURL *file in files) {
+        NSString *identifier = file.lastPathComponent.stringByDeletingPathExtension;
+        if ([file.pathExtension.lowercaseString isEqualToString:@"png"] &&
+            [[NSUUID alloc] initWithUUIDString:identifier]) [self.identifiers addObject:identifier];
+    }
+    self.tableView.rowHeight = 64;
+    if (!self.identifiers.count) {
+        UILabel *empty = [[UILabel alloc] init];
+        empty.text = @"Chưa có icon. Quay lại để nhập ảnh.";
+        empty.textColor = UIColor.secondaryLabelColor;
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.numberOfLines = 0;
+        self.tableView.backgroundView = empty;
+    }
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    (void)tableView; (void)section; return self.identifiers.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"LEMIcon"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"LEMIcon"];
+    NSString *identifier = self.identifiers[indexPath.row];
+    UIImage *original = LEMIconRead(identifier);
+    if (original) {
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40,40)];
+        cell.imageView.image = [r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+            CGFloat scale = MIN(40.0/original.size.width,40.0/original.size.height);
+            CGSize sz = CGSizeMake(original.size.width*scale,original.size.height*scale);
+            [original drawInRect:CGRectMake((40-sz.width)/2,(40-sz.height)/2,sz.width,sz.height)];
+        }];
+    } else cell.imageView.image = [UIImage systemImageNamed:@"photo"];
+    cell.textLabel.text = [NSString stringWithFormat:@"Icon %ld",(long)indexPath.row+1];
+    cell.detailTextLabel.text = @"Màu gốc • Xem trước";
+    cell.accessoryType = [identifier isEqualToString:[FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]] ?
+        UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *identifier = self.identifiers[indexPath.row];
+    if (self.onSelect && LEMIconRead(identifier)) self.onSelect(identifier);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)style
+    forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (style != UITableViewCellEditingStyleDelete) return;
+    NSString *identifier = self.identifiers[indexPath.row];
+    NSURL *url = LEMIconURL(identifier);
+    if (!url || ![[NSFileManager defaultManager] removeItemAtURL:url error:NULL]) return;
+    if (self.onDelete) self.onDelete(identifier);
+    [self.identifiers removeObjectAtIndex:indexPath.row];
+    [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
+}
+@end
+
+@interface FBPLEMBadgePreviewController : UIViewController <PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @property(nonatomic,strong) UIImageView *badgeView;
 @property(nonatomic,strong) UILabel *selectionLabel;
 @property(nonatomic,strong) UILabel *sizeLabel;
@@ -1017,6 +1137,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 @property(nonatomic,strong) UITextField *profileName;
 @property(nonatomic,strong) NSArray<UIButton *> *choices;
 @property(nonatomic) NSInteger selected;
+@property(nonatomic,strong) UILabel *customStatus;
+- (void)refreshPreview;
 @end
 
 @implementation FBPLEMBadgePreviewController
@@ -1137,6 +1259,26 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
         [stack addArrangedSubview:row];
     }
     self.choices = choices;
+    [stack addArrangedSubview:[self label:@"Custom Icon" size:17 bold:YES]];
+    self.customStatus = [self label:@"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo." size:13 bold:NO];
+    self.customStatus.textColor = UIColor.secondaryLabelColor;
+    [stack addArrangedSubview:self.customStatus];
+    NSArray *actions = @[@[@"Chọn ảnh từ thư viện",@"photo.on.rectangle",NSStringFromSelector(@selector(pickPhoto))],
+        @[@"Nhập ảnh từ Tệp",@"folder",NSStringFromSelector(@selector(pickFile))],
+        @[@"Emoji nguyên bản",@"face.smiling",NSStringFromSelector(@selector(pickEmoji))],
+        @[@"Kho icon đã lưu",@"square.grid.2x2",NSStringFromSelector(@selector(openIconLibrary))],
+        @[@"Quay về icon có sẵn",@"arrow.uturn.backward",NSStringFromSelector(@selector(clearCustom))]];
+    for (NSArray *action in actions) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
+        cfg.title = action[0]; cfg.image = [UIImage systemImageNamed:action[1]];
+        cfg.imagePadding = 10;
+        button.configuration = cfg;
+        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        [button addTarget:self action:NSSelectorFromString(action[2]) forControlEvents:UIControlEventTouchUpInside];
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        [stack addArrangedSubview:button];
+    }
     [stack addArrangedSubview:[self label:@"Màu sắc" size:17 bold:YES]];
     self.palette = [[UISegmentedControl alloc] initWithItems:@[@"Gốc",@"Xanh",@"Vàng",@"Hồng",@"Tím"]];
     [self.palette addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
@@ -1221,9 +1363,113 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     return [UIColor colorWithRed:((value >> 16) & 255)/255.0
         green:((value >> 8) & 255)/255.0 blue:(value & 255)/255.0 alpha:1.0];
 }
+- (void)customMessage:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Custom Icon" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)selectImage:(NSString *)identifier {
+    [FBPPrefs.shared setString:identifier forKey:@"lemBadgePreviewImage"];
+    [FBPPrefs.shared commit];
+    [self refreshPreview];
+}
+- (void)importFinished:(NSString *)identifier {
+    if (identifier.length) [self selectImage:identifier];
+    else [self customMessage:@"Không đọc được ảnh hoặc không lưu được tệp."];
+}
+- (void)pickPhoto {
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+    cfg.filter = PHPickerFilter.imagesFilter;
+    cfg.selectionLimit = 1;
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    NSItemProvider *provider = results.firstObject.itemProvider;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (!provider) return;
+        NSString *type = UTTypeImage.identifier;
+        for (NSString *candidate in provider.registeredTypeIdentifiers) {
+            if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { type = candidate; break; }
+        }
+        [provider loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url, NSError *error) {
+            NSString *identifier = error ? nil : LEMIconSave(LEMIconDecode(url));
+            dispatch_async(dispatch_get_main_queue(), ^{ [self importFinished:identifier]; });
+        }];
+    }];
+}
+- (void)pickFile {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        NSString *identifier = LEMIconSave(LEMIconDecode(url));
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self importFinished:identifier]; });
+    });
+}
+- (void)pickEmoji {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Emoji nguyên bản"
+        message:@"Nhập 1 emoji. Emoji trang trí có sẵn dùng cạnh tên; ký hiệu khác lưu vào kho xem trước."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder=@"🐰";
+        field.autocorrectionType=UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Sử dụng" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        NSString *value = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!value.length || value.length>32 || [value rangeOfComposedCharacterSequenceAtIndex:0].length != value.length) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf customMessage:@"Hãy nhập đúng một emoji."]; });
+            return;
+        }
+        if ([LEMDecorativeEmojiChoices() containsObject:value]) {
+            [FBPPrefs.shared setString:value forKey:@"lemBadgeEmoji"];
+            [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
+            [FBPPrefs.shared commit];
+            [weakSelf refreshPreview];
+        } else {
+            [weakSelf importFinished:LEMIconSave(LEMRenderEmoji(value))];
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)openIconLibrary {
+    FBPLEMIconLibraryController *library = [[FBPLEMIconLibraryController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    __weak typeof(self) weakSelf=self;
+    library.onSelect = ^(NSString *identifier) { [weakSelf selectImage:identifier]; };
+    library.onDelete = ^(NSString *identifier) {
+        if ([identifier isEqualToString:[FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]]) {
+            [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
+            [FBPPrefs.shared commit];
+            [weakSelf refreshPreview];
+        }
+    };
+    [self.navigationController pushViewController:library animated:YES];
+}
+- (void)clearCustom {
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
+    [FBPPrefs.shared commit];
+    [self refreshPreview];
+}
 - (void)choose:(UIButton *)button {
     self.selected = button.tag;
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
     [self changed:button];
+    [FBPPrefs.shared commit];
 }
 - (void)changed:(id)sender {
     (void)sender;
@@ -1246,6 +1492,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [FBPPrefs.shared commit];
 }
 - (void)resetPreview {
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
+    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
     self.selected = 0;
     self.palette.selectedSegmentIndex = 0;
     self.sizeSlider.value = 19;
@@ -1253,6 +1501,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.verticalSlider.value = 0;
     self.glowSwitch.on = NO;
     [self changed:nil];
+    [FBPPrefs.shared commit];
 }
 - (void)refreshPreview {
     NSDictionary *model = self.models[self.selected];
@@ -1263,14 +1512,21 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     CGFloat size = roundf(self.sizeSlider.value);
     self.badgeWidth.constant = size;
     self.badgeHeight.constant = size;
-    UIImage *image = [UIImage systemImageNamed:model[@"symbol"]];
+    UIImage *imported = LEMIconRead([FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]);
+    UIImage *emoji = LEMDecorativeEmojiImage();
+    UIImage *image = imported ?: emoji ?: [UIImage systemImageNamed:model[@"symbol"]];
+    BOOL originalColor = imported != nil || emoji != nil;
+    self.palette.enabled = !originalColor;
+    self.customStatus.text = imported ? @"Ảnh màu gốc • Chỉ xem trước Demo. Icon cạnh tên vẫn giữ lựa chọn cũ." :
+        emoji ? @"Emoji màu gốc • Có thể hiện cạnh tên trên giao diện tương thích." :
+        @"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo.";
     self.badgeView.image = image ?: [UIImage systemImageNamed:@"star.fill"];
     self.badgeView.tintColor = color;
     self.badgeView.layer.shadowColor = color.CGColor;
     self.badgeView.layer.shadowOpacity = self.glowSwitch.on ? 0.65 : 0;
     self.badgeView.layer.shadowRadius = 6;
     self.badgeView.layer.shadowOffset = CGSizeZero;
-    self.selectionLabel.text = [NSString stringWithFormat:@"DEMO • %@ • Không xác minh",model[@"title"]];
+    self.selectionLabel.text = [NSString stringWithFormat:@"DEMO • %@ • Không xác minh",imported ? @"Ảnh tự chọn" : emoji ? LEMSelectedDecorativeEmoji() : model[@"title"]];
     self.sizeLabel.text = [NSString stringWithFormat:@"Kích thước: %.0f pt",size];
     CGFloat gap = roundf(self.gapSlider.value);
     CGFloat vertical = roundf(self.verticalSlider.value);
@@ -1280,9 +1536,9 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.badgeView.transform = CGAffineTransformMakeTranslation(0, vertical);
     for (UIButton *button in self.choices) {
         button.layer.cornerRadius = 10;
-        button.layer.borderWidth = button.tag == self.selected ? 2 : 0;
+        button.layer.borderWidth = !originalColor && button.tag == self.selected ? 2 : 0;
         button.layer.borderColor = color.CGColor;
-        button.accessibilityTraits = UIAccessibilityTraitButton | (button.tag == self.selected ? UIAccessibilityTraitSelected : 0);
+        button.accessibilityTraits = UIAccessibilityTraitButton | (!originalColor && button.tag == self.selected ? UIAccessibilityTraitSelected : 0);
     }
 }
 @end
