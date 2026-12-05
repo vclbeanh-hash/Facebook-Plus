@@ -137,7 +137,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     }
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
-        (LEMStudioThemeEnabled() ? 0.65 : (pure && nativeTab ? 0.15 : 0.45))];
+        (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
 }
 static void LEMApplyGlass(UIView *bar) {
     LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
@@ -301,7 +301,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     }
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
-        (LEMStudioThemeEnabled() ? 0.65 : (pure ? 0.12 : 0.45))];
+        (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -890,12 +890,14 @@ static void LEMApplyEverywhere(UIWindow *root) {
     }
 }
 
+static void LEMRefreshWordmark(UIWindow *window);
 static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer *tick) {
                 static __weak UIWindow *lastWindow = nil;
+                LEMRefreshWordmark([FBPToastWindow appKeyWindow]);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
@@ -1068,50 +1070,83 @@ static void FBPReportWordmarkMiss(UIView *bar) {
 /// another walk, and a bar with no wordmark in it is re-examined once a second
 /// rather than on every layout pass.
 static __weak UIView *gFBPWordmarkTarget = nil;
-static __weak UIImageView *gLEMBrandImage = nil;
-static char kLEMBrandOriginal, kLEMBrandApplied;
-static void LEMStudioBrand(UIImageView *logo) {
-    if (!logo || !logo.window || CGRectIsEmpty(logo.bounds)) return;
-    UIImage *applied = objc_getAssociatedObject(logo,&kLEMBrandApplied);
-    UIImage *original = objc_getAssociatedObject(logo,&kLEMBrandOriginal);
-    if (applied && logo.image != applied) { original=logo.image; objc_setAssociatedObject(logo,&kLEMBrandOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    if (!FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding")) {
-        if (applied && logo.image == applied) logo.image=original;
-        objc_setAssociatedObject(logo,&kLEMBrandApplied,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(logo,&kLEMBrandOriginal,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static __weak UIView *gLEMBrandView = nil;
+static __weak UILabel *gLEMBrandLabel = nil;
+static float gLEMBrandOriginalOpacity = 1;
+static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
+    if (!logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
+    if (!FBPIsWordmarkView(logo)) return NO;
+    CGRect r=[logo convertRect:logo.bounds toView:window];
+    return !CGRectIsEmpty(r) && r.size.width>=55 && r.size.width<=CGRectGetWidth(window.bounds)*0.76 &&
+        r.size.height>=10 && r.size.height<=64 && r.size.width>r.size.height*1.65 &&
+        CGRectGetMinY(r)>=window.safeAreaInsets.top-8 &&
+        CGRectGetMaxY(r)<=window.safeAreaInsets.top+100 && CGRectGetMinX(r)>=0 &&
+        CGRectGetMinX(r)<CGRectGetWidth(window.bounds)*0.40;
+}
+static void LEMRestoreWordmark(void) {
+    UIView *old=gLEMBrandView;
+    if (old && old.layer.opacity==0) old.layer.opacity=gLEMBrandOriginalOpacity;
+    [gLEMBrandLabel removeFromSuperview];
+    gLEMBrandLabel=nil; gLEMBrandView=nil;
+}
+static void LEMStudioBrand(UIView *logo) {
+    if (!FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding") ||
+        !LEMBrandGeometry(logo,logo.window)) {
+        if (logo==gLEMBrandView) LEMRestoreWordmark();
         return;
     }
-    NSString *name = [FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
-    name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!name.length || name.length>24) name=@"lembook";
-    if (!original && !applied) { original=logo.image; objc_setAssociatedObject(logo,&kLEMBrandOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    CGSize sz=logo.bounds.size;
-    if (sz.width<20 || sz.width>400 || sz.height<8 || sz.height>70) return;
-    UIColor *color = LEMStudioThemeEnabled() ? LEMStudioColor() : UIColor.labelColor;
-    static NSCache<NSString *,UIImage *> *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache=[[NSCache alloc] init]; cache.countLimit=20; });
-    NSString *sig=[NSString stringWithFormat:@"%@/%@/%d/%.1fx%.1f/%ld",name,[FBPPrefs.shared stringForKey:@"lemStudioColor"],LEMStudioThemeEnabled(),sz.width,sz.height,(long)logo.traitCollection.userInterfaceStyle];
-    UIImage *img=[cache objectForKey:sig];
-    if (!img) {
-        UIFont *font=[UIFont systemFontOfSize:sz.height*0.83 weight:UIFontWeightHeavy];
-        CGSize m=[name sizeWithAttributes:@{NSFontAttributeName:font}];
-        if (m.width>sz.width) font=[font fontWithSize:font.pointSize*sz.width/m.width];
-        NSDictionary *attrs=@{NSFontAttributeName:font,NSForegroundColorAttributeName:[color resolvedColorWithTraitCollection:logo.traitCollection]};
-        m=[name sizeWithAttributes:attrs];
-        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:sz];
-        img=[[r imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){ [name drawAtPoint:CGPointMake(0,(sz.height-m.height)/2) withAttributes:attrs]; }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-        [cache setObject:img forKey:sig];
+    UIView *host=logo.superview;
+    UILabel *label=gLEMBrandLabel;
+    if (gLEMBrandView!=logo || label.superview!=host || !label) {
+        LEMRestoreWordmark();
+        label=[[UILabel alloc] initWithFrame:CGRectZero];
+        label.accessibilityIdentifier=@"lem-local-brand-label";
+        label.isAccessibilityElement=NO;
+        label.userInteractionEnabled=YES;
+        label.adjustsFontSizeToFitWidth=YES;
+        label.minimumScaleFactor=0.45;
+        label.numberOfLines=1;
+        label.textAlignment=NSTextAlignmentLeft;
+        [host insertSubview:label aboveSubview:logo];
+        FBPAttachSettingsGesture(label);
+        gLEMBrandView=logo; gLEMBrandLabel=label;
+        gLEMBrandOriginalOpacity=logo.layer.opacity;
+        FBPTraceLine(@"[LEM Studio] wordmark attached class=%@ size=%.0fx%.0f",NSStringFromClass(logo.class),logo.bounds.size.width,logo.bounds.size.height);
     }
-    if (logo.image != img) logo.image=img;
-    objc_setAssociatedObject(logo,&kLEMBrandApplied,img,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *name=[[FBPPrefs.shared stringForKey:@"lemStudioBrand"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!name.length || name.length>24) name=@"lembook";
+    CGRect frame=[logo convertRect:logo.bounds toView:host];
+    if (!CGRectEqualToRect(label.frame,frame)) label.frame=frame;
+    label.font=[UIFont systemFontOfSize:MIN(36,frame.size.height*0.82) weight:UIFontWeightHeavy];
+    if (![label.text isEqualToString:name]) label.text=name;
+    label.textColor=LEMStudioThemeEnabled()?LEMStudioColor():UIColor.labelColor;
+    if (logo.layer.opacity!=0) logo.layer.opacity=0;
+}
+static void LEMRefreshWordmark(UIWindow *window) {
+    if (!NSThread.isMainThread) return;
+    if (!window || !FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding") ||
+        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
+        LEMRestoreWordmark(); return;
+    }
+    UIView *current=gLEMBrandView;
+    if (LEMBrandGeometry(current,window)) { LEMStudioBrand(current); return; }
+    LEMRestoreWordmark();
+    static CFAbsoluteTime lastSearch=0;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (now-lastSearch<1.0) return;
+    lastSearch=now;
+    UIView *logo=FBPFirstViewWhere(window,1200,^BOOL(UIView *candidate){ return LEMBrandGeometry(candidate,window); });
+    if (logo) LEMStudioBrand(logo);
+    else {
+        static CFAbsoluteTime lastLog=0;
+        if (now-lastLog>15) {lastLog=now; FBPTraceLine(@"[LEM Studio] wordmark not found in visible header");}
+    }
 }
 static CFAbsoluteTime gFBPWordmarkSearchedAt = 0;
 
 static void FBPAttachWordmarkGesture(UIView *bar) {
     UIView *attached = gFBPWordmarkTarget;
-    if (attached && attached.window && gLEMBrandImage.window) { LEMStudioBrand(gLEMBrandImage); return; }
-    if (attached && attached.window && !FBPEnabled(@"lemStudioEnabled")) return;
+    if (attached && attached.window) return;
 
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - gFBPWordmarkSearchedAt < 1.0) return;
@@ -1134,7 +1169,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 
     // The image view is non-interactive; its wrapper carries touches and is sized
     // to the wordmark. Fall back to the image view itself if it has no superview.
-    if ([logo isKindOfClass:UIImageView.class]) { gLEMBrandImage=(UIImageView *)logo; LEMStudioBrand(gLEMBrandImage); }
+    if (LEMBrandGeometry(logo,logo.window)) LEMStudioBrand(logo);
     UIView *target = logo.superview ?: logo;
     target.userInteractionEnabled = YES;
     FBPAttachSettingsGesture(target);
