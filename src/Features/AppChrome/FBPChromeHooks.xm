@@ -1124,7 +1124,7 @@ static void LEMRestoreWordmark(void) {
     gLEMBrandLabel=nil; gLEMBrandView=nil;
 }
 static void LEMStudioBrand(UIView *logo) {
-    if (!FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding") ||
+    if (!FBPEnabled(@"lemStudioBranding") ||
         !LEMBrandGeometry(logo,logo.window)) {
         if (logo==gLEMBrandView) LEMRestoreWordmark();
         return;
@@ -1158,7 +1158,7 @@ static void LEMStudioBrand(UIView *logo) {
 }
 static void LEMRefreshWordmark(UIWindow *window) {
     if (!NSThread.isMainThread) return;
-    if (!window || !FBPEnabled(@"lemStudioEnabled") || !FBPEnabled(@"lemStudioBranding") ||
+    if (!window || !FBPEnabled(@"lemStudioBranding") ||
         UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
         LEMRestoreWordmark(); return;
     }
@@ -1421,7 +1421,7 @@ static void LEMShowPetals(UIWindow *window) {
     }
 }
 static void LEMRefreshSakuraEffects(UIWindow *window) {
-    BOOL enabled=window && FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura") &&
+    BOOL enabled=window && FBPEnabled(@"lemStudioSakura") &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     if (!enabled || !FBPEnabled(@"lemSakuraAccent") || window!=gLEMSakuraWindow) {
         for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects)
@@ -1440,7 +1440,30 @@ static void LEMRefreshSakuraEffects(UIWindow *window) {
     if (petals) {
         UIViewController *root=window.rootViewController;
         if (root.presentedViewController) petals=NO;
-        else petals=LEMBrandGeometry(gLEMBrandView,window);
+        else {
+            static __weak UIView *feedLogo=nil;
+            static CFAbsoluteTime lastLogoScan=0;
+            UIView *logo=gLEMBrandView ?: feedLogo;
+            if (!LEMBrandGeometry(logo,window) && now-lastLogoScan>=1.0) {
+                lastLogoScan=now;
+                logo=FBPFirstViewWhere(window,1200,^BOOL(UIView *candidate){
+                    return FBPIsWordmarkView(candidate) && LEMBrandGeometry(candidate,window);
+                });
+                if (!logo) {
+                    NSMutableArray<UIView *> *nodes=[NSMutableArray arrayWithArray:window.subviews];
+                    UIView *unique=nil; NSUInteger hits=0;
+                    for (NSUInteger i=0;i<nodes.count && i<1200;i++) {
+                        UIView *v=nodes[i];
+                        if (v.hidden || v.alpha<0.05) continue;
+                        [nodes addObjectsFromArray:v.subviews];
+                        if (LEMBrandFallback(v,window) && LEMBrandGeometry(v,window)) { unique=v; hits++; }
+                    }
+                    if (hits==1) logo=unique;
+                }
+                feedLogo=logo;
+            }
+            petals=LEMBrandGeometry(logo,window);
+        }
     }
     if (petals) LEMShowPetals(window); else LEMRemovePetals();
 }
