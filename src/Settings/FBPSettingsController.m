@@ -32,6 +32,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "LEMCustomBadge.h"
+#import "LEMStudio.h"
 
 // The tweak's version is injected from the control file at build time
 // (-DFBP_VERSION in the Makefile), so it is never hardcoded here.
@@ -78,6 +79,7 @@ static NSString *const kActionClearCache  = @"clearCache";
 static NSString *const kActionCacheSchedule = @"cacheSchedule";
 static NSString *const kActionAppIcon     = @"appIcon";
 static NSString *const kActionBadgePreview = @"lemBadgePreview";
+static NSString *const kActionStudio = @"lemStudio";
 static NSString *const kActionFonts       = @"fonts";
 static NSString *const kActionWelcome     = @"welcome";
 static NSString *const kActionReset       = @"reset";
@@ -574,6 +576,7 @@ static CGFloat FBPTitleFontSize(NSString *text, CGFloat availableWidth) {
                            isPicker ||
                            [row[kRowKey] isEqualToString:kActionAppIcon] ||
                            [row[kRowKey] isEqualToString:kActionBadgePreview] ||
+                           [row[kRowKey] isEqualToString:kActionStudio] ||
                            [row[kRowKey] isEqualToString:kActionFonts] ||
                            [row[kRowKey] isEqualToString:kActionLanguage] ||
                            [row[kRowKey] isEqualToString:kActionDownloads] ||
@@ -909,6 +912,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             ]),
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
+                FBPActionRow(kActionStudio, @"LEM Studio 2.0", @"Pink Glass • Tên tùy chỉnh • Animated Emoji", @"paintpalette", NO),
                 FBPActionRow(kActionBadgePreview, @"LEM Profile Badges", @"13 mẫu biểu tượng • Demo và trang trí LEM", @"sparkles", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
             ]),
@@ -1113,6 +1117,128 @@ static UIImage *LEMIconDecode(NSURL *url) {
     if (self.onDelete) self.onDelete(identifier);
     [self.identifiers removeObjectAtIndex:indexPath.row];
     [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
+}
+@end
+
+@interface FBPLEMStudioController : UIViewController
+@property(nonatomic,strong) UIStackView *stack;
+@property(nonatomic,strong) UILabel *brandPreview;
+@property(nonatomic,strong) UIImageView *emojiPreview;
+@property(nonatomic,strong) UIView *glassPreview;
+@property(nonatomic,strong) UISegmentedControl *motion;
+@property(nonatomic,strong) UISlider *speed;
+@property(nonatomic,strong) UISlider *glass;
+@property(nonatomic,strong) UITextField *nameField;
+@property(nonatomic,strong) UITextField *hexField;
+@property(nonatomic,strong) UITextField *sequenceField;
+@property(nonatomic,strong) NSTimer *previewTimer;
+@end
+@implementation FBPLEMStudioController
+- (UILabel *)label:(NSString *)text {
+    UILabel *l=[[UILabel alloc] init]; l.text=text; l.numberOfLines=0; l.font=[UIFont systemFontOfSize:15]; return l;
+}
+- (void)addSwitch:(NSString *)title key:(NSString *)key {
+    UIStackView *row=[[UIStackView alloc] init]; row.alignment=UIStackViewAlignmentCenter; row.spacing=10;
+    [row addArrangedSubview:[self label:title]];
+    [row addArrangedSubview:[[UIView alloc] init]];
+    UISwitch *sw=[[UISwitch alloc] init]; sw.accessibilityIdentifier=key; sw.on=FBPEnabled(key);
+    [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+    [row addArrangedSubview:sw]; [self.stack addArrangedSubview:row];
+}
+- (UITextField *)field:(NSString *)title key:(NSString *)key fallback:(NSString *)fallback {
+    [self.stack addArrangedSubview:[self label:title]];
+    UITextField *field=[[UITextField alloc] init]; field.borderStyle=UITextBorderStyleRoundedRect;
+    field.text=[FBPPrefs.shared stringForKey:key] ?: fallback; field.accessibilityIdentifier=key;
+    field.autocorrectionType=UITextAutocorrectionTypeNo; field.returnKeyType=UIReturnKeyDone;
+    [field addTarget:self action:@selector(saveField:) forControlEvents:UIControlEventEditingDidEnd];
+    [field addTarget:self action:@selector(doneField:) forControlEvents:UIControlEventEditingDidEndOnExit];
+    [self.stack addArrangedSubview:field]; return field;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title=@"LEM Studio 2.0"; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    self.view.backgroundColor=FBPPanelColor();
+    UIScrollView *scroll=[[UIScrollView alloc] init]; scroll.translatesAutoresizingMaskIntoConstraints=NO;
+    scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag; [self.view addSubview:scroll];
+    self.stack=[[UIStackView alloc] init]; self.stack.axis=UILayoutConstraintAxisVertical; self.stack.spacing=14;
+    self.stack.translatesAutoresizingMaskIntoConstraints=NO; [scroll addSubview:self.stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
+        [self.stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [self.stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [self.stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [self.stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]]];
+    self.brandPreview=[self label:@"lembook"]; self.brandPreview.font=[UIFont systemFontOfSize:30 weight:UIFontWeightHeavy];
+    [self.stack addArrangedSubview:self.brandPreview];
+    UIStackView *line=[[UIStackView alloc] init]; line.alignment=UIStackViewAlignmentCenter; line.spacing=8;
+    [line addArrangedSubview:[self label:@"Trang cá nhân"]];
+    self.emojiPreview=[[UIImageView alloc] init]; self.emojiPreview.contentMode=UIViewContentModeScaleAspectFit;
+    [self.emojiPreview.widthAnchor constraintEqualToConstant:28].active=YES;
+    [self.emojiPreview.heightAnchor constraintEqualToConstant:28].active=YES;
+    [line addArrangedSubview:self.emojiPreview]; [line addArrangedSubview:[[UIView alloc] init]];
+    [self.stack addArrangedSubview:line];
+    self.glassPreview=[[UIView alloc] init]; self.glassPreview.layer.cornerRadius=18;
+    [self.glassPreview.heightAnchor constraintEqualToConstant:42].active=YES; [self.stack addArrangedSubview:self.glassPreview];
+    [self addSwitch:@"Bật LEM Studio" key:@"lemStudioEnabled"];
+    [self addSwitch:@"Tên tùy chỉnh trong Facebook" key:@"lemStudioBranding"];
+    self.nameField=[self field:@"Tên logo (tối đa 24 ký tự)" key:@"lemStudioBrand" fallback:@"lembook"];
+    [self addSwitch:@"Pink Glass" key:@"lemStudioPink"];
+    [self addSwitch:@"Bật kính lỏng" key:@"lemGlassEnabled"];
+    self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
+    UIStackView *colors=[[UIStackView alloc] init]; colors.distribution=UIStackViewDistributionFillEqually; colors.spacing=8;
+    for (NSString *hex in @[@"#FFB7CE",@"#FF79B0",@"#FF2D85",@"#BF99FF",@"#E9B949",@"#168AFF"]) {
+        UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; button.accessibilityIdentifier=hex;
+        unsigned int rgb=0; [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
+        button.backgroundColor=[UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+        button.layer.cornerRadius=12; [button.heightAnchor constraintEqualToConstant:34].active=YES;
+        [button addTarget:self action:@selector(color:) forControlEvents:UIControlEventTouchUpInside]; [colors addArrangedSubview:button];
+    }
+    [self.stack addArrangedSubview:colors];
+    [self.stack addArrangedSubview:[self label:@"Độ trong suốt của kính"]];
+    self.glass=[[UISlider alloc] init]; self.glass.minimumValue=0; self.glass.maximumValue=1;
+    self.glass.value=[FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]; [self.glass addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.glass];
+    [self.stack addArrangedSubview:[self label:@"Animated Emoji (trang cá nhân và icon nổi)"]];
+    self.motion=[[UISegmentedControl alloc] initWithItems:@[@"Tắt",@"Glow",@"Nhảy",@"Pulse",@"Lắc",@"Fade"]];
+    self.motion.selectedSegmentIndex=MAX(0,MIN(5,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemStudioMotion"]));
+    [self.motion addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.motion];
+    [self.stack addArrangedSubview:[self label:@"Tốc độ chuyển động"]];
+    self.speed=[[UISlider alloc] init]; self.speed.minimumValue=0.5; self.speed.maximumValue=2;
+    self.speed.value=[FBPPrefs.shared doubleForKey:@"lemStudioSpeed"]; [self.speed addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.speed];
+    [self addSwitch:@"Tự đổi emoji mỗi 6 giây (trang cá nhân)" key:@"lemStudioRotate"];
+    self.sequenceField=[self field:@"Chuỗi emoji trang trí, cách nhau bằng dấu cách" key:@"lemStudioSequence" fallback:@"🐰 🌸 🦋 💖"];
+    [self addSwitch:@"Giảm hiệu ứng khi pin yếu" key:@"lemSmartPerformance"];
+    [self addSwitch:@"Glass Comments (Beta)" key:@"lemGlassComments"];
+    UILabel *note=[self label:@"Thay đổi chỉ trên máy này. Ảnh tự nhập và huy hiệu xác minh không dùng cho hiệu ứng cạnh tên. RichText inline chưa hỗ trợ chuyển động."]; note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
+    [self refresh];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated]; __weak typeof(self) weakSelf=self;
+    self.previewTimer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *timer){ [weakSelf refresh]; }];
+    [self refresh];
+}
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self.view endEditing:YES]; [self.previewTimer invalidate]; self.previewTimer=nil; }
+- (void)toggle:(UISwitch *)sw { [FBPPrefs.shared setBool:sw.on forKey:sw.accessibilityIdentifier]; [FBPPrefs.shared commit]; [self refresh]; }
+- (void)doneField:(UITextField *)f { [f resignFirstResponder]; }
+- (void)saveField:(UITextField *)f {
+    NSString *value=[f.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (f==self.hexField) {
+        NSString *raw=[value hasPrefix:@"#"] ? [value substringFromIndex:1] : value;
+        NSScanner *scan=[NSScanner scannerWithString:raw]; unsigned int rgb=0;
+        if (raw.length!=6 || ![scan scanHexInt:&rgb] || !scan.isAtEnd) value=[FBPPrefs.shared stringForKey:@"lemStudioColor"] ?: @"#FF79B0";
+        else value=[NSString stringWithFormat:@"#%06X",rgb];
+    } else if (f==self.nameField && (!value.length || value.length>24)) value=@"lembook";
+    else if (f==self.sequenceField && value.length>256) value=@"🐰 🌸 🦋 💖";
+    f.text=value; [FBPPrefs.shared setString:value forKey:f.accessibilityIdentifier]; [FBPPrefs.shared commit]; [self refresh];
+}
+- (void)color:(UIButton *)button { self.hexField.text=button.accessibilityIdentifier; [self saveField:self.hexField]; }
+- (void)sliders:(id)sender { (void)sender; [FBPPrefs.shared setDouble:self.motion.selectedSegmentIndex forKey:@"lemStudioMotion"]; [FBPPrefs.shared setDouble:self.speed.value forKey:@"lemStudioSpeed"]; [FBPPrefs.shared setDouble:self.glass.value forKey:@"lemGlassTransparency"]; [FBPPrefs.shared commit]; [self refresh]; }
+- (void)refresh {
+    UIColor *color=LEMStudioColor(); self.brandPreview.text=[FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
+    self.brandPreview.textColor=color; self.glassPreview.backgroundColor=[color colorWithAlphaComponent:(1-self.glass.value)*0.65];
+    self.emojiPreview.image=LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage() ?: LEMRenderEmoji(@"🐰");
+    LEMStudioAnimate(self.emojiPreview);
 }
 @end
 
@@ -1596,6 +1722,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
 
     if ([action isEqualToString:kActionClearCache]) {
         [self clearCache];
+    } else if ([action isEqualToString:kActionStudio]) {
+        [self.navigationController pushViewController:[[FBPLEMStudioController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionBadgePreview]) {
         [self.navigationController pushViewController:[[FBPLEMBadgePreviewController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionAppIcon]) {
