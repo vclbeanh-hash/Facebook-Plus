@@ -1766,7 +1766,16 @@ static UIImage *LEMChristmasDividerArt(CGFloat width, CGFloat height) {
         CGContextRef cg=ctx.CGContext;
         [[UIColor colorWithRed:0.04 green:0.14 blue:0.09 alpha:1] setFill];
         UIRectFill(CGRectMake(0,0,width,height));
-        CGFloat center=height*0.48;
+        // Frost along the upper edge, confined to the existing separator.
+        UIBezierPath *frost=[UIBezierPath bezierPath]; [frost moveToPoint:CGPointZero];
+        [frost addLineToPoint:CGPointMake(width,0)];
+        NSUInteger waves=MAX(3,(NSUInteger)(width/10));
+        for (NSUInteger i=0;i<waves;i++) {
+            CGFloat x=width-width*(i+1)/waves;
+            [frost addQuadCurveToPoint:CGPointMake(x,height*0.14) controlPoint:CGPointMake(x+width/waves/2,height*(0.29+(i%3)*0.08))];
+        }
+        [frost closePath]; [[UIColor colorWithRed:0.99 green:0.98 blue:0.96 alpha:1] setFill]; [frost fill];
+        CGFloat center=height*0.65;
         UIBezierPath *wire=[UIBezierPath bezierPath]; wire.lineWidth=0.55;
         [wire moveToPoint:CGPointMake(0,center)];
         NSUInteger count=MAX(6,(NSUInteger)(width/16));
@@ -1776,7 +1785,7 @@ static UIImage *LEMChristmasDividerArt(CGFloat width, CGFloat height) {
         }
         [[UIColor colorWithRed:0.74 green:0.56 blue:0.26 alpha:1] setStroke]; [wire stroke];
         for (NSUInteger i=0;i<count;i++) {
-            CGFloat x=(i+0.5)*step, y=height*0.56, radius=MIN(1.8,height*0.34);
+            CGFloat x=(i+0.5)*step, y=height*0.70, radius=MIN(1.8,height*0.28);
             CGContextSaveGState(cg);
             CGContextSetShadowWithColor(cg,CGSizeZero,MIN(3,height),[UIColor colorWithRed:1 green:0.68 blue:0.20 alpha:0.95].CGColor);
             [[UIColor colorWithRed:1 green:0.82 blue:0.39 alpha:1] setFill];
@@ -1808,14 +1817,17 @@ static BOOL LEMChristmasDividerCandidate(UIView *v, UIWindow *window, CGRect r, 
     NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
     BOOL named=[cn containsString:@"linecomponent"] || [cn containsString:@"separator"] ||
         [cn containsString:@"divider"] || [ident containsString:@"separator"] || [ident containsString:@"divider"];
+    BOOL exactLine=[cn isEqualToString:@"fblinecomponentinternalview"] && r.size.width>=window.bounds.size.width*0.97 && r.size.height>=1.5 && r.size.height<=3.0;
     BOOL context=confirmedPage;
     for (UIView *p=v.superview;p && p!=window;p=p.superview) {
         NSString *name=NSStringFromClass(p.class).lowercaseString;
-        if ([name containsString:@"comment"] || [name containsString:@"progress"] || [name containsString:@"player"] ||
+        if ([name containsString:@"comment"] || [name containsString:@"progress"] || (!exactLine && [name containsString:@"player"]) ||
             [name containsString:@"navigationbar"] || [name containsString:@"tabbar"]) return NO;
         if ([name containsString:@"newsfeed"] || [name containsString:@"feedstory"] || [name containsString:@"feedunit"] ||
             [name containsString:@"profile"] || [name containsString:@"timeline"]) context=YES;
     }
+    // Runtime log confirms the full-width 2pt FBLineComponentInternalView.
+    if (exactLine) return YES;
     if (!context) return NO;
     if (named) return YES;
     if (r.size.height<2 || v.subviews.count || v.layer.contents) return NO;
@@ -1837,7 +1849,10 @@ static void LEMChristmasApplyDividers(NSArray<UIView *> *nodes, UIWindow *window
     if (!gLEMChristmasDividers) gLEMChristmasDividers=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
     NSMutableArray<NSValue *> *rects=[NSMutableArray array];
-    for (UIView *v in nodes) {
+    NSMutableArray<UIView *> *ordered=[NSMutableArray array];
+    for (UIView *v in nodes) if ([NSStringFromClass(v.class) isEqualToString:@"FBLineComponentInternalView"]) [ordered addObject:v];
+    for (UIView *v in nodes) if (![NSStringFromClass(v.class) isEqualToString:@"FBLineComponentInternalView"]) [ordered addObject:v];
+    for (UIView *v in ordered) {
         if (v.window!=window || v.hidden || v.alpha<0.05) continue;
         CGRect r=[v convertRect:v.bounds toView:window];
         if (!LEMChristmasDividerCandidate(v,window,r,confirmedPage)) continue;
@@ -2035,18 +2050,28 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             if (!candidate.window || candidate.window!=window || candidate.hidden) continue;
             NSString *name=NSStringFromClass(candidate.class).lowercaseString;
             NSString *ident=candidate.accessibilityIdentifier.lowercaseString ?: @"";
-            if (![name containsString:@"coverphoto"] && ![name containsString:@"profilecover"] &&
+            BOOL bloks=[name isEqualToString:@"bkbloksflexboxview"];
+            if (!bloks && ![name containsString:@"coverphoto"] && ![name containsString:@"profilecover"] &&
                 ![ident containsString:@"cover_photo"] && ![ident containsString:@"coverphoto"]) continue;
             CGRect r=[candidate convertRect:candidate.bounds toView:window];
             if (r.size.width<width*0.88 || r.size.height<height*0.15 || r.size.height>height*0.38 ||
                 CGRectGetMinY(r)>window.safeAreaInsets.top+35) continue;
+            if (bloks && (!confirmed || r.size.width<width*0.97 || fabs(r.size.height/width-287.0/430.0)>0.035)) continue;
             NSMutableArray<CALayer *> *layers=[NSMutableArray arrayWithObject:candidate.layer];
             CALayer *placeholder=nil; BOOL media=NO;
             for (NSUInteger j=0;j<layers.count && j<180;j++) {
                 CALayer *layer=layers[j];
                 if (layer==gLEMChristmasCoverArt) continue;
                 if (layer.contents) {media=YES;break;}
-                if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=r.size.width*0.85) placeholder=layer;
+                if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=r.size.width*0.85 && layer.bounds.size.height>=r.size.height*0.85) {
+                    BOOL neutral=YES; NSArray *colors=((CAGradientLayer *)layer).colors;
+                    if (colors.count<2) neutral=NO;
+                    for (id c in colors) {
+                        CGFloat rr=0,gg=0,bb=0,aa=0;
+                        if (![[UIColor colorWithCGColor:(__bridge CGColorRef)c] getRed:&rr green:&gg blue:&bb alpha:&aa] || MAX(rr,MAX(gg,bb))-MIN(rr,MIN(gg,bb))>0.09) {neutral=NO;break;}
+                    }
+                    if (!bloks || neutral) placeholder=layer;
+                }
                 [layers addObjectsFromArray:layer.sublayers ?: @[]];
             }
             // Prefer a directly hosted gradient so decorations stay below controls.
