@@ -119,7 +119,12 @@ static NSString *FBPBundleBesideCode(void) {
 
 @end
 
+static BOOL LEMSettingsSakura(void) {
+    return FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura");
+}
+
 UIColor *FBPTintColor(void) {
+    if (LEMSettingsSakura()) return [UIColor colorWithRed:245.0/255 green:138.0/255 blue:179.0/255 alpha:1];
     static UIColor *tint;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -128,9 +133,12 @@ UIColor *FBPTintColor(void) {
     return tint;
 }
 
-UIColor *FBPPanelColor(void) { return UIColor.blackColor; }
+UIColor *FBPPanelColor(void) {
+    return LEMSettingsSakura() ? [UIColor colorWithRed:22.0/255 green:14.0/255 blue:24.0/255 alpha:1] : UIColor.blackColor;
+}
 
 UIColor *FBPCardColor(void) {
+    if (LEMSettingsSakura()) return [UIColor colorWithRed:37.0/255 green:25.0/255 blue:37.0/255 alpha:1];
     static UIColor *card;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
