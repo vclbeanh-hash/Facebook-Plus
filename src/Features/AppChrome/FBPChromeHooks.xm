@@ -67,13 +67,21 @@ static void FBPAttachSettingsGesture(UIView *view) {
 static char kLEMGlassView;
 static char kLEMGlassTint;
 static char kLEMOriginalBackground;
+static BOOL LEMGlassEnabled(void) {
+    return FBPEnabled(@"lemGlassEnabled") &&
+        !UIAccessibilityIsReduceTransparencyEnabled() &&
+        !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled);
+}
+static void LEMMarkSurface(UIView *view, BOOL enabled) {
+    objc_setAssociatedObject(view, @selector(lemGlassSurfaceMarker),
+        enabled ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static void LEMApplyGlass(UIView *bar) {
     if (!bar || !NSThread.isMainThread) return;
     UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kLEMGlassView);
     UIView *tint = objc_getAssociatedObject(bar, &kLEMGlassTint);
-    BOOL enabled = FBPEnabled(@"lemGlassEnabled") &&
-        !UIAccessibilityIsReduceTransparencyEnabled() &&
-        !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled);
+    BOOL enabled = LEMGlassEnabled();
+    LEMMarkSurface(bar, enabled);
     if (!enabled) {
         if (glass) {
             id old = objc_getAssociatedObject(bar, &kLEMOriginalBackground);
@@ -88,7 +96,7 @@ static void LEMApplyGlass(UIView *bar) {
     if (CGRectIsEmpty(bar.bounds)) return;
     if (!glass) {
         objc_setAssociatedObject(bar, &kLEMOriginalBackground, bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
         glass.userInteractionEnabled = NO;
         glass.accessibilityElementsHidden = YES;
         glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -154,7 +162,9 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     UIVisualEffectView *glass =
         (UIVisualEffectView *)[capsule viewWithTag:kFBPTabBarGlassTag];
 
-    if (!FBPEnabled(FBPKeyGlassTabBar)) {
+    BOOL enabled = LEMGlassEnabled();
+    LEMMarkSurface(capsule, enabled);
+    if (!enabled) {
         if (!glass) return;
         [glass removeFromSuperview];
         id fill = objc_getAssociatedObject(capsule, kFBPSavedBarFill);
@@ -171,7 +181,10 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     // iOS 26 and later only: below it there is no glass to ask for, and an
     // imitation would read worse than the bar Facebook already draws.
     Class glassClass = NSClassFromString(@"UIGlassEffect");
-    if (!glassClass) return;
+    if (!glassClass) {
+        LEMApplyGlass(capsule);
+        return;
+    }
 
     SEL pillOnGlass = NSSelectorFromString(@"setUsesLiquidGlassBackground:");
     if ([bar respondsToSelector:pillOnGlass]) {
@@ -194,9 +207,14 @@ static void FBPApplyTabBarGlass(UIView *bar) {
             UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [capsule insertSubview:glass atIndex:0];
     }
-    glass.frame = capsule.bounds;
+    if (!CGRectEqualToRect(glass.frame, capsule.bounds)) glass.frame = capsule.bounds;
     capsule.backgroundColor = UIColor.clearColor;
+    bar.backgroundColor = UIColor.clearColor;
     capsule.layer.borderWidth = 0.0;
+    CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
+    BOOL dark = capsule.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    glass.contentView.backgroundColor =
+        [(dark ? UIColor.blackColor : UIColor.whiteColor) colorWithAlphaComponent:(1.0 - transparency) * 0.45];
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -211,8 +229,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     FBPTraceFire("chrome.FBFloatingTabBar.layoutSubviews");
     %orig;
     FBPAttachSettingsGesture(self);
-    LEMApplyGlass((UIView *)self);
-    FBPApplyTabBarGlass(self);
+    FBPApplyTabBarGlass((UIView *)self);
 }
 
 %end
