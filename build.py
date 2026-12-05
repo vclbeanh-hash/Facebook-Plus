@@ -201,6 +201,7 @@ class IconPlist:
             merged[key] = icons
         if not merged:
             raise SystemExit("error: target Info.plist has no CFBundleIcons — cannot register alternates")
+        merged["NSFaceIDUsageDescription"] = info.get("NSFaceIDUsageDescription") or "Use Face ID to unlock the LEM Facebook interface."
         return merged, custom
 
     def write(self, target, out_path):
