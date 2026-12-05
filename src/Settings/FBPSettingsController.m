@@ -1036,9 +1036,9 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = FBPPanelColor();
     self.models = @[
-        @{@"title":@"Tích xanh", @"symbol":@"checkmark", @"color":@0x168AFF},
-        @{@"title":@"Tích vàng", @"symbol":@"checkmark", @"color":@0xE9B949},
-        @{@"title":@"Tích bạc", @"symbol":@"checkmark", @"color":@0xA8B5C7},
+        @{@"title":@"Tích xanh", @"symbol":@"checkmark.circle.fill", @"color":@0x168AFF},
+        @{@"title":@"Tích vàng", @"symbol":@"checkmark.circle.fill", @"color":@0xE9B949},
+        @{@"title":@"Tích bạc", @"symbol":@"checkmark.circle.fill", @"color":@0xA8B5C7},
         @{@"title":@"Hoàng gia", @"symbol":@"crown.fill", @"color":@0xEBC46C},
         @{@"title":@"Kim cương", @"symbol":@"diamond.fill", @"color":@0x66D9FF},
         @{@"title":@"Khiên bảo vệ", @"symbol":@"shield.lefthalf.filled", @"color":@0x36C98B},
@@ -1178,7 +1178,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [reset addTarget:self action:@selector(resetPreview) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:reset];
     [stack addArrangedSubview:[self label:@"Trang trí tên trên máy này (Beta)" size:17 bold:YES]];
-    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Căn khoảng cách và độ cao bằng hai thanh trượt. Dấu tích đơn là biểu tượng trang trí, không phải xác minh Meta." size:13 bold:NO];
+    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Căn khoảng cách và độ cao bằng hai thanh trượt. Dấu tích tròn là biểu tượng trang trí, không phải xác minh Meta." size:13 bold:NO];
     hint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:hint];
     self.profileName = [[UITextField alloc] init];
@@ -1206,7 +1206,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [self.everywhereSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
     [allRow addArrangedSubview:self.everywhereSwitch];
     [stack addArrangedSubview:allRow];
-    UILabel *scopeHint = [self label:@"Chỉ icon trang trí tương thích. Các dấu tích đơn hiện chỉ hỗ trợ trang cá nhân. Tên nằm trong dòng trạng thái dài chỉ được trang trí nếu lớp chữ hỗ trợ." size:13 bold:NO];
+    UILabel *scopeHint = [self label:@"Chỉ icon trang trí tương thích. Các dấu tích tròn hiện chỉ hỗ trợ trang cá nhân. Tên nằm trong dòng trạng thái dài chỉ được trang trí nếu lớp chữ hỗ trợ." size:13 bold:NO];
     scopeHint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:scopeHint];
     self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
