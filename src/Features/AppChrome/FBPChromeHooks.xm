@@ -109,13 +109,75 @@ static UIImage *LEMChristmasHat(void) {
         }];
     }); return hat;
 }
+static UIImage *LEMPremiumSnowTexture(CGFloat width, CGFloat height) {
+    width=ceil(width); height=ceil(height);
+    if (width<12 || height<3 || width>1100 || height>32) return nil;
+    static NSCache<NSString *,UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[NSCache new]; cache.countLimit=48; cache.totalCostLimit=4*1024*1024;});
+    NSString *key=[NSString stringWithFormat:@"%.0fx%.0f",width,height];
+    UIImage *image=[cache objectForKey:key]; if(image) return image;
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque=NO; format.scale=2;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width,height) format:format];
+    image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        CGContextRef cg=ctx.CGContext;
+        CGFloat edge=MIN(height*0.33,width*0.09);
+        CGFloat left=0.5,right=width-0.5,top=height*0.19;
+        NSUInteger n=MAX(2,(NSUInteger)round(width/MAX(8,height*1.5)));
+        CGFloat step=(right-left)/n;
+        UIBezierPath *p=[UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(left, height*0.57)];
+        [p addQuadCurveToPoint:CGPointMake(left+edge,top) controlPoint:CGPointMake(left,top)];
+        for(NSUInteger i=0;i<n;i++){
+            CGFloat x=MIN(right-edge,left+edge+(right-left-2*edge)*(i+1)/n);
+            CGFloat mid=left+edge+(right-left-2*edge)*(i+0.5)/n;
+            [p addQuadCurveToPoint:CGPointMake(x,top+height*0.05*((i*7)%3)) controlPoint:CGPointMake(mid,height*(0.015+0.035*((i*5)%3)))];
+        }
+        [p addQuadCurveToPoint:CGPointMake(right,height*0.53) controlPoint:CGPointMake(right,top)];
+        for(NSUInteger i=0;i<n;i++){
+            CGFloat x=right-step*(i+1), mid=right-step*(i+0.5);
+            CGFloat depth=height*(0.58+0.07*((i*13)%4));
+            [p addQuadCurveToPoint:CGPointMake(x,height*(0.51+0.035*(i%3))) controlPoint:CGPointMake(mid,depth+height*0.16)];
+        }
+        [p closePath];
+        CGContextSaveGState(cg);
+        CGContextSetShadowWithColor(cg,CGSizeMake(0,MAX(0.5,height*0.09)),MAX(0.6,height*0.15),[UIColor colorWithRed:0.02 green:0.08 blue:0.16 alpha:0.7].CGColor);
+        [[UIColor colorWithRed:0.81 green:0.87 blue:0.95 alpha:1] setFill]; [p fill];
+        CGContextRestoreGState(cg);
+        CGContextSaveGState(cg); [p addClip];
+        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+        CGFloat values[]={1,1,1,1, 0.98,0.99,1,1, 0.80,0.86,0.94,1, 0.55,0.64,0.77,1};
+        CGFloat stops[]={0,0.37,0.72,1};
+        CGGradientRef gr=CGGradientCreateWithColorComponents(cs,values,stops,4);
+        CGContextDrawLinearGradient(cg,gr,CGPointZero,CGPointMake(0,height*0.97),kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(gr); CGColorSpaceRelease(cs);
+        if(height>=6) {
+            [[UIColor colorWithWhite:1 alpha:0.45] setFill];
+            for(NSUInteger i=0;i<(NSUInteger)(width/5);i++){
+                CGFloat x=2+fmod(i*17.37,width-4), y=height*(0.22+0.045*(i%5));
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,0.7,0.55)] fill];
+            }
+        }
+        CGContextRestoreGState(cg);
+    }];
+    if(image) [cache setObject:image forKey:key cost:(NSUInteger)(width*height*16)];
+    return image;
+}
+static void LEMPremiumSnowLayer(CALayer *layer, CGRect frame) {
+    UIImage *image=LEMPremiumSnowTexture(frame.size.width,frame.size.height);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    layer.frame=frame; layer.contents=(__bridge id)image.CGImage;
+    layer.contentsScale=image.scale; layer.contentsGravity=kCAGravityResize;
+    [CATransaction commit];
+}
 static char kLEMChristmasSnowEdge;
 static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     if (!glass) return;
     BOOL festive=LEMChristmasTheme();
     glass.layer.borderWidth=festive ? 1.3 : 0;
     glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.90].CGColor : NULL;
-    CAShapeLayer *snow=objc_getAssociatedObject(glass,&kLEMChristmasSnowEdge);
+    CALayer *snow=objc_getAssociatedObject(glass,&kLEMChristmasSnowEdge);
     if (!festive || !nativeTab || CGRectGetWidth(glass.bounds)<100 || CGRectGetHeight(glass.bounds)<20) {
         [snow removeFromSuperlayer];
         objc_setAssociatedObject(glass,&kLEMChristmasSnowEdge,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -123,24 +185,11 @@ static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     }
     glass.layer.cornerRadius=CGRectGetHeight(glass.bounds)/2;
     glass.layer.cornerCurve=kCACornerCurveContinuous;
-    if (snow && CGRectEqualToRect(snow.frame,glass.bounds)) return;
-    [snow removeFromSuperlayer];
-    snow=[CAShapeLayer layer]; snow.frame=glass.bounds;
-    snow.fillColor=[UIColor colorWithRed:1 green:0.98 blue:0.95 alpha:0.95].CGColor;
-    CGFloat w=CGRectGetWidth(glass.bounds), radius=CGRectGetHeight(glass.bounds)/2;
-    CGFloat left=radius*0.7, right=w-left;
-    UIBezierPath *p=[UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(left,4)];
-    [p addQuadCurveToPoint:CGPointMake(radius,0.6) controlPoint:CGPointMake(left+4,0.6)];
-    [p addLineToPoint:CGPointMake(w-radius,0.6)];
-    [p addQuadCurveToPoint:CGPointMake(right,4) controlPoint:CGPointMake(right-4,0.6)];
-    NSUInteger segments=MAX(4,(NSUInteger)((right-left)/20));
-    for (NSUInteger i=0;i<segments;i++) {
-        CGFloat x=right-(right-left)*(i+1)/segments;
-        CGFloat mid=right-(right-left)*(i+0.5)/segments;
-        [p addQuadCurveToPoint:CGPointMake(x,3+(i%3)) controlPoint:CGPointMake(mid,6+(i%4)*1.5)];
-    }
-    [p closePath]; snow.path=p.CGPath;
+    CGFloat radius=CGRectGetHeight(glass.bounds)/2;
+    CGRect frame=CGRectMake(radius*0.55,0,CGRectGetWidth(glass.bounds)-radius*1.1,MIN(10,radius*0.43));
+    if (snow && snow.superlayer==glass.layer && CGRectEqualToRect(snow.frame,frame)) return;
+    [snow removeFromSuperlayer]; snow=[CALayer layer];
+    LEMPremiumSnowLayer(snow,frame);
     [glass.layer addSublayer:snow];
     objc_setAssociatedObject(glass,&kLEMChristmasSnowEdge,snow,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -1204,11 +1253,14 @@ static void LEMRestoreWordmark(void) {
 static char kLEMChristmasGarland;
 static char kLEMChristmasHatLayer;
 static char kLEMChristmasLightState;
+static char kLEMPremiumLogoSnow;
 static void LEMUpdateChristmasGarland(UILabel *label) {
     CALayer *garland=objc_getAssociatedObject(label,&kLEMChristmasGarland);
     CALayer *hat=objc_getAssociatedObject(label,&kLEMChristmasHatLayer);
+    CALayer *snow=objc_getAssociatedObject(label,&kLEMPremiumLogoSnow);
     if (!LEMChristmasTheme() || label.bounds.size.width<45 || label.bounds.size.height<24) {
-        [garland removeFromSuperlayer]; [hat removeFromSuperlayer];
+        [garland removeFromSuperlayer]; [hat removeFromSuperlayer]; [snow removeFromSuperlayer];
+        objc_setAssociatedObject(label,&kLEMPremiumLogoSnow,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(label,&kLEMChristmasGarland,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(label,&kLEMChristmasHatLayer,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
@@ -1218,6 +1270,9 @@ static void LEMUpdateChristmasGarland(UILabel *label) {
         hat.contentsGravity=kCAGravityResizeAspect; [label.layer addSublayer:hat];
         objc_setAssociatedObject(label,&kLEMChristmasHatLayer,hat,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    CGRect snowFrame=CGRectMake(23,-6,MAX(12,label.bounds.size.width-24),7);
+    if (!snow) {snow=[CALayer layer]; [label.layer insertSublayer:snow atIndex:0]; objc_setAssociatedObject(label,&kLEMPremiumLogoSnow,snow,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+    if (!CGRectEqualToRect(snow.frame,snowFrame)) LEMPremiumSnowLayer(snow,snowFrame);
     hat.frame=CGRectMake(0,-5,22,16.5);
     BOOL glow=LEMStudioMotionAllowed() && !NSProcessInfo.processInfo.lowPowerModeEnabled;
     CGRect frame=CGRectMake(2,label.bounds.size.height-5,MAX(0,label.bounds.size.width-4),5);
@@ -1804,7 +1859,15 @@ static UIImage *LEMChristmasSleighArt(void) {
             [LEMChristmasHat() drawInRect:CGRectMake(24,0,22,16.5)];
             [red setStroke]; UIBezierPath *arm=[UIBezierPath bezierPath]; arm.lineWidth=5; arm.lineCapStyle=kCGLineCapRound;
             [arm moveToPoint:CGPointMake(36,23)]; [arm addLineToPoint:CGPointMake(45,27)]; [arm stroke];
-            [gold setFill]; for (NSUInteger i=0;i<5;i++) {CGFloat x=7+i*9,y=60+(i%2)*3; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,2,2)] fill];}
+            CGContextSaveGState(cg);
+            CGContextSetShadowWithColor(cg,CGSizeZero,3,[UIColor colorWithRed:1 green:0.72 blue:0.18 alpha:1].CGColor);
+            [gold setFill];
+            for (NSUInteger i=0;i<19;i++) {
+                CGFloat x=4+i*6.7,y=59-i*1.65+((i*7)%4)*1.8;
+                CGFloat r=i%4==0?1.8:0.75;
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x-r,y-r,r*2,r*2)] fill];
+            }
+            CGContextRestoreGState(cg);
         }];
     }); return art;
 }
@@ -1972,6 +2035,8 @@ static void LEMLayoutChristmasSleigh(UIView *logo) {
         UIImageView *sleigh=[[UIImageView alloc] initWithImage:LEMChristmasSleighArt()];
         sleigh.userInteractionEnabled=NO; sleigh.accessibilityElementsHidden=YES;
         sleigh.accessibilityIdentifier=@"lem-christmas-sleigh"; sleigh.contentMode=UIViewContentModeScaleAspectFit;
+        sleigh.layer.shadowColor=LEMChristmasGold().CGColor; sleigh.layer.shadowRadius=3;
+        sleigh.layer.shadowOpacity=0.65; sleigh.layer.shadowOffset=CGSizeMake(0,1);
         [host addSubview:sleigh]; gLEMChristmasMoon=sleigh;
         FBPTraceLine(@"[LEM Noel] sleigh anchor=%@",NSStringFromClass(host.class));
     }
@@ -1989,7 +2054,7 @@ static void LEMChristmasClearFrames(void) {
 static void LEMChristmasFrame(UIView *v, BOOL avatar) {
     CALayer *old=[gLEMChristmasFrames objectForKey:v];
     CGRect bounds=v.bounds;
-    if (old && CGRectEqualToRect(old.frame,bounds) && [objc_getAssociatedObject(old,&kLEMChristmasAvatarFlag) boolValue]==avatar) return;
+    if (old && old.superlayer==v.layer && CGRectEqualToRect(old.frame,bounds) && [objc_getAssociatedObject(old,&kLEMChristmasAvatarFlag) boolValue]==avatar) return;
     [old removeFromSuperlayer];
     CALayer *dec=[CALayer layer]; dec.frame=bounds; dec.zPosition=10;
     objc_setAssociatedObject(dec,&kLEMChristmasAvatarFlag,@(avatar),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2000,24 +2065,15 @@ static void LEMChristmasFrame(UIView *v, BOOL avatar) {
         [UIBezierPath bezierPathWithRoundedRect:CGRectInset(dec.bounds,1.2,1.2) cornerRadius:radius];
     ring.path=outline.CGPath; ring.fillColor=UIColor.clearColor.CGColor;
     ring.strokeColor=LEMChristmasGold().CGColor; ring.lineWidth=avatar?2.4:1.6;
-    ring.shadowColor=LEMChristmasGold().CGColor; ring.shadowOpacity=0.8; ring.shadowRadius=3; ring.shadowOffset=CGSizeZero;
+    ring.shadowColor=LEMChristmasGold().CGColor; ring.shadowOpacity=0.85; ring.shadowRadius=5; ring.shadowOffset=CGSizeZero;
     [dec addSublayer:ring];
     if (avatar) {
         CALayer *hat=[CALayer layer]; hat.contents=(__bridge id)LEMChristmasHat().CGImage;
         CGFloat size=MIN(47,w*0.39); hat.frame=CGRectMake(w*0.035,h*0.17,size,size*0.75);
         hat.contentsGravity=kCAGravityResizeAspect; [dec addSublayer:hat];
     } else {
-        CAShapeLayer *snow=[CAShapeLayer layer]; snow.frame=dec.bounds;
-        UIBezierPath *p=[UIBezierPath bezierPath]; [p moveToPoint:CGPointMake(radius,1)];
-        [p addLineToPoint:CGPointMake(w-radius,1)];
-        [p addQuadCurveToPoint:CGPointMake(w-3,9) controlPoint:CGPointMake(w-2,1)];
-        NSUInteger n=MAX(4,(NSUInteger)(w/13));
-        for (NSUInteger i=0;i<n;i++) {
-            CGFloat end=(w-3)-(w-6)*(i+1)/n, mid=(w-3)-(w-6)*(i+0.5)/n;
-            [p addQuadCurveToPoint:CGPointMake(end,5+(i%3)*1.7) controlPoint:CGPointMake(mid,10+(i%4)*1.7)];
-        }
-        [p addQuadCurveToPoint:CGPointMake(radius,1) controlPoint:CGPointMake(3,1)];
-        [p closePath]; snow.path=p.CGPath; snow.fillColor=[UIColor colorWithRed:1 green:0.98 blue:0.95 alpha:0.96].CGColor;
+        CALayer *snow=[CALayer layer];
+        LEMPremiumSnowLayer(snow,CGRectMake(1,0,w-2,MIN(14,MAX(7,w*0.11))));
         [dec addSublayer:snow];
     }
     [v.layer addSublayer:dec];
