@@ -899,21 +899,14 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
         @{ kRowTitle : FBPL(@"cat.appearance.title"), kRowDesc : FBPL(@"cat.appearance.summary"),
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
-                FBPSwitchRow(@"lemGlassEnabled", @"Kính lỏng LEM", @"Tắt nếu giao diện bị lỗi", @"sparkles"),
-                FBPSwitchRow(@"lemPureGlass", @"Pure Glass", @"Kính trong native, giảm lớp màu phủ", @"sparkles"),
-                FBPSwitchRow(@"lemGlassComments", @"Glass Comments (Beta)", @"Làm mờ nền khung bình luận tương thích", @"bubble.left.and.bubble.right"),
-                @{ kRowType:kTypeSlider, kRowKey:@"lemGlassTransparency", kRowTitle:@"Độ trong suốt", kRowIcon:@"slider.horizontal.3" },
-                FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm hiệu năng", @"Tắt kính khi dùng chế độ nguồn điện thấp", @"bolt.fill"),
-                FBPSwitchRow(@"lemStudioSakura", @"Sakura Night", @"Thay nền OLED bằng hồng tím tối khi bật LEM Studio và chế độ tối iOS", @"moon.stars.fill"),
-                FBPSwitchRow(FBPKeyOLED, @"OLED đen (dự phòng)", @"Dùng khi Sakura Night tắt", @"moon.fill"),
-                FBPSwitchRow(FBPKeyOLEDDividers, FBPL(@"row.oleddividers.title"), FBPL(@"row.oleddividers.desc"), @"rectangle.split.1x2"),
+                FBPSwitchRow(@"lemStudioSakura", @"Sakura Night", @"Một công tắc đổi nền, màu nhấn và kính trong chế độ tối", @"moon.stars.fill"),
+                FBPActionRow(kActionStudio, @"Tùy chỉnh giao diện", @"Hoa rơi • Logo • Emoji • Kính & màu sắc", @"paintpalette", NO),
             ]),
             FBPSection(nil, @[
                 FBPSwitchRow(FBPKeyDisableHDR, FBPL(@"row.disablehdr.title"), FBPL(@"row.disablehdr.desc"), @"sun.max"),
             ]),
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
-                FBPActionRow(kActionStudio, @"LEM Studio 2.0", @"Pink Glass • Tên tùy chỉnh • Animated Emoji", @"paintpalette", NO),
                 FBPActionRow(kActionBadgePreview, @"LEM Profile Badges", @"13 mẫu biểu tượng • Demo và trang trí LEM", @"sparkles", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
             ]),
@@ -1134,6 +1127,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
 @property(nonatomic,strong) UITextField *hexField;
 @property(nonatomic,strong) UITextField *sequenceField;
 @property(nonatomic,strong) NSTimer *previewTimer;
+@property(nonatomic,strong) NSArray<UIStackView *> *studioPages;
+@property(nonatomic,strong) UISegmentedControl *studioTabs;
 @end
 @implementation FBPLEMStudioController
 - (UILabel *)label:(NSString *)text {
@@ -1156,8 +1151,15 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [field addTarget:self action:@selector(doneField:) forControlEvents:UIControlEventEditingDidEndOnExit];
     [self.stack addArrangedSubview:field]; return field;
 }
+- (UIStackView *)studioPage {
+    UIStackView *page=[[UIStackView alloc] init]; page.axis=UILayoutConstraintAxisVertical; page.spacing=14; return page;
+}
+- (void)studioTabChanged:(UISegmentedControl *)tabs {
+    [self.view endEditing:YES];
+    for (NSUInteger i=0;i<self.studioPages.count;i++) self.studioPages[i].hidden=(i!=(NSUInteger)tabs.selectedSegmentIndex);
+}
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title=@"LEM Studio 2.0"; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    [super viewDidLoad]; self.title=@"Tùy chỉnh giao diện"; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     self.view.backgroundColor=FBPPanelColor();
     UIScrollView *scroll=[[UIScrollView alloc] init]; scroll.translatesAutoresizingMaskIntoConstraints=NO;
     scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag; [self.view addSubview:scroll];
@@ -1183,11 +1185,19 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self.stack addArrangedSubview:line];
     self.glassPreview=[[UIView alloc] init]; self.glassPreview.layer.cornerRadius=18;
     [self.glassPreview.heightAnchor constraintEqualToConstant:42].active=YES; [self.stack addArrangedSubview:self.glassPreview];
-    [self addSwitch:@"Bật LEM Studio" key:@"lemStudioEnabled"];
+    UIStackView *rootStack=self.stack;
+    self.studioTabs=[[UISegmentedControl alloc] initWithItems:@[@"Hoa rơi",@"Logo & emoji",@"Kính & màu"]];
+    self.studioTabs.selectedSegmentIndex=0;
+    self.studioTabs.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
+    [self.studioTabs addTarget:self action:@selector(studioTabChanged:) forControlEvents:UIControlEventValueChanged];
+    [rootStack addArrangedSubview:self.studioTabs];
+    UIStackView *flowers=[self studioPage], *identity=[self studioPage], *glass=[self studioPage];
+    self.studioPages=@[flowers,identity,glass];
+    for (UIStackView *page in self.studioPages) [rootStack addArrangedSubview:page];
+    self.stack=identity;
     [self addSwitch:@"Tên tùy chỉnh trong Facebook" key:@"lemStudioBranding"];
     self.nameField=[self field:@"Tên logo (tối đa 24 ký tự)" key:@"lemStudioBrand" fallback:@"lembook"];
-    [self addSwitch:@"Sakura Night • thay nền OLED" key:@"lemStudioSakura"];
-    [self addSwitch:@"Màu nhấn Sakura (Beta)" key:@"lemSakuraAccent"];
+    self.stack=flowers;
     [self addSwitch:@"Cánh hoa rơi trên bảng tin" key:@"lemSakuraPetals"];
     [self.stack addArrangedSubview:[self label:@"Kiểu hoa rơi"]];
     UISegmentedControl *flowerStyle=[[UISegmentedControl alloc] initWithItems:@[@"Hoa 🌸",@"Cánh",@"Tim 🩷",@"Hỗn hợp"]];
@@ -1203,9 +1213,16 @@ static UIImage *LEMIconDecode(NSURL *url) {
     density.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
     [density addTarget:self action:@selector(sakuraOption:) forControlEvents:UIControlEventValueChanged];
     [self.stack addArrangedSubview:density];
-    UILabel *petalNote=[self label:@"Hoa năm cánh, cánh rời hoặc tim. Tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Hiệu ứng chỉ chạy trên bảng tin khi nhận diện được logo tùy chỉnh."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
-    [self addSwitch:@"Pink Glass" key:@"lemStudioPink"];
-    [self addSwitch:@"Bật kính lỏng" key:@"lemGlassEnabled"];
+    UILabel *petalNote=[self label:@"Hoa năm cánh, cánh rời hoặc tim. Tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Hiệu ứng chạy trên bảng tin; bật Sakura Night ở trang Giao diện."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
+    self.stack=glass;
+    [self addSwitch:@"Màu nhấn Sakura (Beta)" key:@"lemSakuraAccent"];
+    [self addSwitch:@"Kính màu khi không dùng Sakura" key:@"lemStudioPink"];
+    [self addSwitch:@"Kính lỏng" key:@"lemGlassEnabled"];
+    [self addSwitch:@"Pure Glass" key:@"lemPureGlass"];
+    [self addSwitch:@"OLED đen khi tắt Sakura" key:FBPKeyOLED];
+    [self addSwitch:@"Đường phân cách bài viết" key:FBPKeyOLEDDividers];
+    [self addSwitch:@"Giảm hiệu ứng khi pin yếu" key:@"lemSmartPerformance"];
+    [self addSwitch:@"Glass Comments (Beta)" key:@"lemGlassComments"];
     self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
     UIStackView *colors=[[UIStackView alloc] init]; colors.distribution=UIStackViewDistributionFillEqually; colors.spacing=8;
     for (NSString *hex in @[@"#FFB7CE",@"#F58AB3",@"#FF2D85",@"#BF99FF",@"#E9B949",@"#168AFF"]) {
@@ -1219,6 +1236,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.glassValue=[self label:@"Độ trong suốt của kính"]; [self.stack addArrangedSubview:self.glassValue];
     self.glass=[[UISlider alloc] init]; self.glass.minimumValue=0; self.glass.maximumValue=1; self.glass.minimumTrackTintColor=LEMStudioColor(); self.glass.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:0.25];
     self.glass.value=[FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]; [self.glass addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.glass];
+    self.stack=identity;
     [self.stack addArrangedSubview:[self label:@"Animated Emoji (trang cá nhân và icon nổi)"]];
     self.motion=[[UISegmentedControl alloc] initWithItems:@[@"Tắt",@"Glow",@"Nhảy",@"Pulse",@"Lắc",@"Fade"]];
     self.motion.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
@@ -1229,9 +1247,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.speed.value=[FBPPrefs.shared doubleForKey:@"lemStudioSpeed"]; [self.speed addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.speed];
     [self addSwitch:@"Tự đổi emoji mỗi 6 giây (trang cá nhân)" key:@"lemStudioRotate"];
     self.sequenceField=[self field:@"Chuỗi emoji trang trí, cách nhau bằng dấu cách" key:@"lemStudioSequence" fallback:@"🐰 🌸 🦋 💖"];
-    [self addSwitch:@"Giảm hiệu ứng khi pin yếu" key:@"lemSmartPerformance"];
-    [self addSwitch:@"Glass Comments (Beta)" key:@"lemGlassComments"];
     UILabel *note=[self label:@"Thay đổi chỉ trên máy này. Ảnh tự nhập và huy hiệu xác minh không dùng cho hiệu ứng cạnh tên. RichText inline chưa hỗ trợ chuyển động."]; note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
+    self.stack=rootStack;
+    [self studioTabChanged:self.studioTabs];
     [self refresh];
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -1266,6 +1284,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.glassValue.text=[NSString stringWithFormat:@"Độ trong suốt của kính: %.0f%%",self.glass.value*100];
     self.glass.minimumTrackTintColor=color; self.speed.minimumTrackTintColor=color;
     self.motion.selectedSegmentTintColor=[color colorWithAlphaComponent:0.6];
+    self.studioTabs.selectedSegmentTintColor=[color colorWithAlphaComponent:0.6];
     self.emojiPreview.image=LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage() ?: LEMRenderEmoji(@"🐰");
     LEMStudioAnimate(self.emojiPreview);
 }
