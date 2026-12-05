@@ -905,7 +905,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             ]),
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
-                FBPActionRow(kActionBadgePreview, @"LEM Profile Badges", @"12 mẫu biểu tượng • xem trước Demo", @"sparkles", NO),
+                FBPActionRow(kActionBadgePreview, @"LEM Profile Badges", @"13 mẫu biểu tượng • Demo và trang trí LEM", @"sparkles", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
             ]),
         ]},
@@ -1006,6 +1006,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 @property(nonatomic,strong) UISegmentedControl *palette;
 @property(nonatomic,strong) UISlider *sizeSlider;
 @property(nonatomic,strong) UISwitch *glowSwitch;
+@property(nonatomic,strong) UISwitch *profileSwitch;
+@property(nonatomic,strong) UITextField *profileName;
 @property(nonatomic,strong) NSArray<UIButton *> *choices;
 @property(nonatomic) NSInteger selected;
 @end
@@ -1039,6 +1041,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
         @{@"title":@"Ngôi sao LEM", @"symbol":@"sparkles", @"color":@0xBF99FF},
         @{@"title":@"Mặt trăng", @"symbol":@"moon.stars.fill", @"color":@0xC1CCFF},
         @{@"title":@"Tia sét", @"symbol":@"bolt.fill", @"color":@0xF5DE60},
+        @{@"title":@"Thỏ", @"symbol":@"hare.fill", @"color":@0xF7B6D2},
     ];
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1104,6 +1107,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
         row.distribution = UIStackViewDistributionFillEqually;
         row.spacing = 8;
         for (NSInteger j = i; j < i+3; j++) {
+            if (j >= (NSInteger)self.models.count) { [row addArrangedSubview:[[UIView alloc] init]]; continue; }
             NSDictionary *model = self.models[j];
             UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
             UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
@@ -1148,7 +1152,26 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [reset setTitle:@"Khôi phục mặc định" forState:UIControlStateNormal];
     [reset addTarget:self action:@selector(resetPreview) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:reset];
-    self.selected = MAX(0, MIN(11, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    [stack addArrangedSubview:[self label:@"Trang trí tên trên máy này (Beta)" size:17 bold:YES]];
+    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Biểu tượng cạnh tên có chữ LEM, không phải xác minh Meta. Các mẫu tích dùng dấu tích tròn riêng của LEM." size:13 bold:NO];
+    hint.textColor = UIColor.secondaryLabelColor;
+    [stack addArrangedSubview:hint];
+    self.profileName = [[UITextField alloc] init];
+    self.profileName.borderStyle = UITextBorderStyleRoundedRect;
+    self.profileName.placeholder = @"Tên hiển thị chính xác";
+    self.profileName.text = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    [self.profileName addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventEditingDidEnd];
+    [stack addArrangedSubview:self.profileName];
+    UIStackView *profileRow = [[UIStackView alloc] init];
+    profileRow.alignment = UIStackViewAlignmentCenter;
+    [profileRow addArrangedSubview:[self label:@"Hiện cạnh tên" size:16 bold:NO]];
+    [profileRow addArrangedSubview:[[UIView alloc] init]];
+    self.profileSwitch = [[UISwitch alloc] init];
+    self.profileSwitch.on = FBPEnabled(@"lemProfileDecorationEnabled");
+    [self.profileSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
+    [profileRow addArrangedSubview:self.profileSwitch];
+    [stack addArrangedSubview:profileRow];
+    self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     self.palette.selectedSegmentIndex = MAX(0, MIN(4, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
     self.sizeSlider.value = MAX(12, MIN(30, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     self.glowSwitch.on = FBPEnabled(@"lemBadgePreviewGlow");
@@ -1170,6 +1193,14 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [FBPPrefs.shared setBool:self.glowSwitch.on forKey:@"lemBadgePreviewGlow"];
     // Store local preview settings only. No global appearance-change broadcast.
     [self refreshPreview];
+}
+- (void)saveProfileDecoration:(id)sender {
+    (void)sender;
+    NSString *name = [self.profileName.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (name.length == 0) [self.profileSwitch setOn:NO animated:YES];
+    [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
+    [FBPPrefs.shared setBool:self.profileSwitch.on forKey:@"lemProfileDecorationEnabled"];
+    [FBPPrefs.shared commit];
 }
 - (void)resetPreview {
     self.selected = 0;
