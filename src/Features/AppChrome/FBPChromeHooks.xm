@@ -339,6 +339,11 @@ static void FBPApplyTabBarGlass(UIView *bar) {
 // Use the actual visible accessibility text (including ComponentKit elements),
 // rather than assuming the page is backed by FBProfile* and UILabel.
 static char kLEMProfileAccessory;
+static char kLEMDecorativePool;
+static char kLEMInlineOriginal;
+static char kLEMInlineApplied;
+static char kLEMInlineSignature;
+static NSHashTable<UILabel *> *gLEMInlineLabels;
 static NSString *LEMNormalizedName(NSString *value) {
     if (![value isKindOfClass:NSString.class]) return @"";
     NSArray *parts = [value componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -488,25 +493,191 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     accessory.hidden = NO;
     [root bringSubviewToFront:accessory];
 }
+// Feed/comment decorations are limited to non-verification symbols.
+static NSString *LEMDecorativeSymbol(NSInteger index) {
+    NSArray *symbols = @[@"", @"", @"", @"crown.fill", @"diamond.fill", @"", @"star.fill",
+        @"flame.fill", @"heart.fill", @"sparkles", @"moon.stars.fill", @"bolt.fill", @"hare.fill"];
+    return symbols[MAX(0, MIN(12,index))];
+}
+static void LEMRestoreInline(UILabel *label) {
+    NSAttributedString *applied = objc_getAssociatedObject(label, &kLEMInlineApplied);
+    NSAttributedString *original = objc_getAssociatedObject(label, &kLEMInlineOriginal);
+    if (applied && original && [label.attributedText isEqualToAttributedString:applied]) {
+        label.attributedText = original;
+    }
+    objc_setAssociatedObject(label, &kLEMInlineApplied, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label, &kLEMInlineOriginal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label, &kLEMInlineSignature, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static BOOL LEMStatusPrefix(NSString *text, NSString *name) {
+    if (text.length <= name.length) return NO;
+    if (![[text substringToIndex:name.length] isEqualToString:name]) return NO;
+    NSString *suffix = [text substringFromIndex:name.length];
+    for (NSString *prefix in @[@" đã cập nhật", @" đã thay đổi", @" đã chia sẻ", @" đã đăng",
+         @" updated", @" changed", @" shared", @" posted"]) {
+        if ([suffix hasPrefix:prefix]) return YES;
+    }
+    return NO;
+}
+static BOOL LEMDecorateInline(UILabel *label, NSString *target, UIImage *image, UIColor *color,
+    CGFloat size, CGFloat gap, CGFloat vertical, NSString *signature) {
+    NSAttributedString *applied = objc_getAssociatedObject(label,&kLEMInlineApplied);
+    if (applied && [label.attributedText isEqualToAttributedString:applied] &&
+        [objc_getAssociatedObject(label,&kLEMInlineSignature) isEqual:signature]) return YES;
+    if (applied) LEMRestoreInline(label);
+    NSAttributedString *original = label.attributedText;
+    if (!original.length || !LEMStatusPrefix(LEMNormalizedName(original.string), target)) return NO;
+    // Preserve the original styled runs, and only insert into a known author
+    // prefix. No model, network data or account text is changed.
+    NSRange match = [original.string rangeOfString:target options:NSCaseInsensitiveSearch|NSAnchoredSearch];
+    if (match.location == NSNotFound || NSMaxRange(match) >= original.length) return NO;
+    CGFloat iconSize = MIN(size,MAX(10.0,label.font.pointSize));
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(iconSize+gap,iconSize)];
+    UIImage *drawn = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+        [[image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal]
+            drawInRect:CGRectMake(gap,0,iconSize,iconSize)];
+    }];
+    NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
+    attachment.image = drawn;
+    attachment.bounds = CGRectMake(0,(label.font.capHeight-iconSize)/2.0-vertical,iconSize+gap,iconSize);
+    NSMutableAttributedString *changed = [original mutableCopy];
+    [changed insertAttributedString:[NSAttributedString attributedStringWithAttachment:attachment] atIndex:NSMaxRange(match)];
+    objc_setAssociatedObject(label,&kLEMInlineOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label,&kLEMInlineApplied,[changed copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label,&kLEMInlineSignature,signature,OBJC_ASSOCIATION_COPY_NONATOMIC);
+    label.attributedText = changed;
+    [gLEMInlineLabels addObject:label];
+    return YES;
+}
+static void LEMClearEverywhere(UIWindow *root) {
+    NSArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
+    for (UIView *v in pool) [v removeFromSuperview];
+    objc_setAssociatedObject(root,&kLEMDecorativePool,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UILabel *label in gLEMInlineLabels.allObjects) LEMRestoreInline(label);
+    [gLEMInlineLabels removeAllObjects];
+}
+static void LEMApplyEverywhere(UIWindow *root) {
+    if (!root || !NSThread.isMainThread) return;
+    NSInteger index = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    NSString *symbol = LEMDecorativeSymbol(index);
+    NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
+    if (!FBPEnabled(@"lemProfileDecorationEnabled") || !FBPEnabled(@"lemBadgeEverywhere") ||
+        !symbol.length || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        LEMClearEverywhere(root); return;
+    }
+    if (!gLEMInlineLabels) gLEMInlineLabels = [NSHashTable weakObjectsHashTable];
+    NSArray<NSNumber *> *defaults = @[@0x168AFF,@0xE9B949,@0xA8B5C7,@0xEBC46C,@0x66D9FF,@0x36C98B,
+        @0xF8CC53,@0xFF7043,@0xFF548B,@0xBF99FF,@0xC1CCFF,@0xF5DE60,@0xF7B6D2];
+    NSArray<NSNumber *> *palette = @[@0,@0x168AFF,@0xE9B949,@0xFF548B,@0xBF99FF];
+    NSInteger p = MAX(0,MIN(4,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
+    unsigned rgb = p ? palette[p].unsignedIntValue : defaults[index].unsignedIntValue;
+    UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+    UIImage *image = [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"star.fill"];
+    CGFloat size = MIN(19, MAX(12,[FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
+    CGFloat gap = MIN(12, MAX(3,[FBPPrefs.shared doubleForKey:@"lemBadgeGap"]]/2));
+    CGFloat vertical = MAX(-8,MIN(8,[FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
+    NSString *signature = [NSString stringWithFormat:@"%@/%ld/%u/%.1f/%.1f/%.1f",target,(long)index,rgb,size,gap,vertical];
+    NSMutableArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
+    if (!pool) {
+        pool = [NSMutableArray array];
+        objc_setAssociatedObject(root,&kLEMDecorativePool,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *v in pool) v.hidden = YES;
+    NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    NSMutableArray<NSValue *> *rects = [NSMutableArray array];
+    NSUInteger cursor=0, used=0;
+    while (cursor<queue.count && cursor<1800 && used<20) {
+        id element = queue[cursor++];
+        if ([seen containsObject:element] || [pool containsObject:element] ||
+            element == objc_getAssociatedObject(root,&kLEMProfileAccessory)) continue;
+        [seen addObject:element];
+        UIView *v = [element isKindOfClass:UIView.class] ? (UIView *)element : nil;
+        if (v && (v.hidden || v.alpha<0.05)) continue;
+        NSString *cn = NSStringFromClass([element class]);
+        if ([cn hasPrefix:@"FBPLEM"] || [cn hasPrefix:@"FBPSettings"]) continue;
+        NSString *label = [element respondsToSelector:@selector(accessibilityLabel)] ? [element accessibilityLabel] : nil;
+        CGRect rect = LEMVisibleAXRect(element,root);
+        if ([v isKindOfClass:UILabel.class]) {
+            UILabel *uiLabel = (UILabel *)v;
+            if (uiLabel.text.length) label = uiLabel.text;
+            if (objc_getAssociatedObject(uiLabel,&kLEMInlineApplied) || LEMStatusPrefix(LEMNormalizedName(label),target)) {
+                if (LEMDecorateInline(uiLabel,target,image,color,size,gap,vertical,signature)) continue;
+            }
+            rect = [v convertRect:[uiLabel textRectForBounds:v.bounds limitedToNumberOfLines:1] toView:root];
+        }
+        if (!CGRectIsNull(rect) && [LEMNormalizedName(label) isEqualToString:target] &&
+            rect.size.height>=13 && rect.size.height<=30 && rect.size.width>=30 &&
+            CGRectGetMinY(rect)>root.safeAreaInsets.top+15 &&
+            CGRectGetMaxY(rect)<CGRectGetHeight(root.bounds)-root.safeAreaInsets.bottom-45) {
+            BOOL duplicate=NO;
+            for (NSValue *r in rects) if (CGRectIntersectsRect(r.CGRectValue,rect)) {duplicate=YES;break;}
+            CGRect frame=CGRectMake(CGRectGetMaxX(rect)+gap,CGRectGetMidY(rect)-size/2+vertical,size,size);
+            if (!duplicate && CGRectContainsRect(root.bounds,frame)) {
+                // Anchor to the actual label/container so a scroll moves it
+                // immediately with the name. For virtual AX-only elements use
+                // their view container, if available.
+                UIView *anchor = v;
+                if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
+                    id container = [element accessibilityContainer];
+                    if ([container isKindOfClass:UIView.class]) anchor=container;
+                }
+                UIView *host=anchor.superview;
+                if (host && host.window==root && !host.clipsToBounds) {
+                    UIImageView *badge;
+                    if (used<pool.count) badge=(UIImageView *)pool[used];
+                    else {
+                        badge=[[UIImageView alloc] init];
+                        badge.userInteractionEnabled=NO;
+                        badge.contentMode=UIViewContentModeScaleAspectFit;
+                        [pool addObject:badge];
+                    }
+                    if (badge.superview!=host) [host addSubview:badge];
+                    badge.frame=[host convertRect:frame fromView:root];
+                    badge.image=image;badge.tintColor=color;
+                    badge.layer.shadowColor=color.CGColor;
+                    badge.layer.shadowOpacity=FBPEnabled(@"lemBadgePreviewGlow")?0.5:0;
+                    badge.layer.shadowRadius=4;badge.layer.shadowOffset=CGSizeZero;
+                    badge.hidden=NO;
+                    [rects addObject:[NSValue valueWithCGRect:rect]];
+                    used++;
+                }
+            }
+        }
+        if (v) {
+            [queue addObjectsFromArray:v.subviews];
+            NSArray *elements=v.accessibilityElements;
+            if ([elements isKindOfClass:NSArray.class]) {
+                for (NSUInteger i=0;i<MIN(elements.count,(NSUInteger)80);i++) [queue addObject:elements[i]];
+            }
+        }
+    }
+    for (NSUInteger i=used;i<pool.count;i++) [pool[i] removeFromSuperview];
+}
+
 static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(__unused NSTimer *timer) {
+            NSTimer *timer = [NSTimer timerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer *tick) {
                 static __weak UIWindow *lastWindow = nil;
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
+                    LEMClearEverywhere(lastWindow);
                     return;
                 }
                 UIWindow *window = [FBPToastWindow appKeyWindow];
                 if (lastWindow && window != lastWindow) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
+                    LEMClearEverywhere(lastWindow);
                 }
                 lastWindow = window;
                 LEMApplyProfileDecoration(window);
+                LEMApplyEverywhere(window);
             }];
+            [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         });
     });
 }
