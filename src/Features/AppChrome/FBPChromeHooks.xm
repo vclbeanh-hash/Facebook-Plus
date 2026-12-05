@@ -659,7 +659,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
     NSMapTable *axOwners = [NSMapTable strongToWeakObjectsMapTable];
     NSMutableSet<NSString *> *details = [NSMutableSet set];
-    NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0;
+    NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0, boundsFallback = 0;
     NSUInteger cursor=0, used=0, inlineCount=0;
     NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
     while (cursor<queue.count && cursor<2300 && used<20) {
@@ -679,7 +679,38 @@ static void LEMApplyEverywhere(UIWindow *root) {
             rect = [v convertRect:[uiLabel textRectForBounds:v.bounds limitedToNumberOfLines:1] toView:root];
         }
         NSString *normalizedLabel = LEMNormalizedName(label);
-        BOOL nameMatch = [normalizedLabel isEqualToString:target] || LEMStatusPrefix(normalizedLabel,target);
+        BOOL exactName = [normalizedLabel isEqualToString:target];
+        BOOL nameMatch = exactName || LEMStatusPrefix(normalizedLabel,target);
+        // FB RichText may expose an empty accessibilityFrame even though the
+        // underlying view has a valid layout. Only recover exact, compact
+        // name-only views; never estimate a position inside a mixed sentence.
+        if (exactName && (CGRectIsNull(rect) || CGRectIsEmpty(rect))) {
+            UIView *ownerView = v ?: [axOwners objectForKey:element];
+            if (!v && [element isKindOfClass:UIAccessibilityElement.class]) {
+                UIAccessibilityElement *ax = (UIAccessibilityElement *)element;
+                id container = ax.accessibilityContainer;
+                CGRect local = ax.accessibilityFrameInContainerSpace;
+                if ([container isKindOfClass:UIView.class] && !CGRectIsEmpty(local) &&
+                    !CGRectIsNull(local) && !CGRectIsInfinite(local)) {
+                    UIView *containerView = (UIView *)container;
+                    if (containerView.window == root &&
+                        [LEMNormalizedName(containerView.accessibilityLabel) isEqualToString:target]) {
+                        rect = [containerView convertRect:local toView:root];
+                        boundsFallback++;
+                    }
+                }
+            }
+            if ((CGRectIsNull(rect) || CGRectIsEmpty(rect)) && ownerView.window == root &&
+                [NSStringFromClass(ownerView.class) containsString:@"RichText"] &&
+                [LEMNormalizedName(ownerView.accessibilityLabel) isEqualToString:target]) {
+                CGRect local = ownerView.bounds;
+                if (local.size.height >= 11 && local.size.height <= 30 &&
+                    local.size.width >= 30 && local.size.width <= CGRectGetWidth(root.bounds)*0.65) {
+                    rect = [ownerView convertRect:local toView:root];
+                    boundsFallback++;
+                }
+            }
+        }
         if (nameMatch) {
             [matchedClasses addObject:cn];
             if ([cn containsString:@"RichText"] || [cn containsString:@"AccessibilityElementProxy"]) {
@@ -789,8 +820,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
         FBPTraceEmit([NSString stringWithFormat:@"[LEM badges] nodes=%lu inline=%lu overlay=%lu classes=%@",
             (unsigned long)cursor,(unsigned long)inlineCount,(unsigned long)used,
             [[matchedClasses allObjects] componentsJoinedByString:@","]]);
-        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu details=%@",
-            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,
+        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu boundsFallback=%lu details=%@",
+            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,(unsigned long)boundsFallback,
             [[details allObjects] componentsJoinedByString:@";"]]);
     }
 }
