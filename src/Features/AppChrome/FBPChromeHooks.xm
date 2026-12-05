@@ -343,7 +343,7 @@ static char kLEMDecorativePool;
 static char kLEMInlineOriginal;
 static char kLEMInlineApplied;
 static char kLEMInlineSignature;
-static NSHashTable<UILabel *> *gLEMInlineLabels;
+static NSHashTable<UIView *> *gLEMInlineLabels;
 static NSString *LEMNormalizedName(NSString *value) {
     if (![value isKindOfClass:NSString.class]) return @"";
     NSArray *parts = [value componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -499,11 +499,35 @@ static NSString *LEMDecorativeSymbol(NSInteger index) {
         @"flame.fill", @"heart.fill", @"sparkles", @"moon.stars.fill", @"bolt.fill", @"hare.fill"];
     return symbols[MAX(0, MIN(12,index))];
 }
-static void LEMRestoreInline(UILabel *label) {
+// Only known presentation views with a compatible object getter/setter.
+static BOOL LEMTextViewCompatible(UIView *view) {
+    if (!view) return NO;
+    if ([view isKindOfClass:UILabel.class]) return YES;
+    if ([view isKindOfClass:UITextView.class]) return !((UITextView *)view).editable;
+    NSString *cn = NSStringFromClass(view.class).lowercaseString;
+    if (!([cn hasPrefix:@"ck"] || [cn hasPrefix:@"fb"] || [cn hasPrefix:@"fds"]) ||
+        !([cn containsString:@"text"] || [cn containsString:@"label"])) return NO;
+    SEL getter = @selector(attributedText), setter = @selector(setAttributedText:);
+    NSMethodSignature *g = [view methodSignatureForSelector:getter];
+    NSMethodSignature *a = [view methodSignatureForSelector:setter];
+    return g && a && g.numberOfArguments == 2 && g.methodReturnType[0] == '@' &&
+        a.numberOfArguments == 3 && a.methodReturnType[0] == 'v' &&
+        [a getArgumentTypeAtIndex:2][0] == '@';
+}
+static NSAttributedString *LEMReadAttributed(UIView *view) {
+    if (!LEMTextViewCompatible(view)) return nil;
+    id value = ((id (*)(id, SEL))objc_msgSend)(view,@selector(attributedText));
+    return [value isKindOfClass:NSAttributedString.class] ? value : nil;
+}
+static void LEMWriteAttributed(UIView *view, NSAttributedString *text) {
+    if (LEMTextViewCompatible(view))
+        ((void (*)(id, SEL, id))objc_msgSend)(view,@selector(setAttributedText:),text);
+}
+static void LEMRestoreInline(UIView *label) {
     NSAttributedString *applied = objc_getAssociatedObject(label, &kLEMInlineApplied);
     NSAttributedString *original = objc_getAssociatedObject(label, &kLEMInlineOriginal);
-    if (applied && original && [label.attributedText isEqualToAttributedString:applied]) {
-        label.attributedText = original;
+    if (applied && original && [LEMReadAttributed(label) isEqualToAttributedString:applied]) {
+        LEMWriteAttributed(label,original);
     }
     objc_setAssociatedObject(label, &kLEMInlineApplied, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(label, &kLEMInlineOriginal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -514,24 +538,30 @@ static BOOL LEMStatusPrefix(NSString *text, NSString *name) {
     if (![[text substringToIndex:name.length] isEqualToString:name]) return NO;
     NSString *suffix = [text substringFromIndex:name.length];
     for (NSString *prefix in @[@" đã cập nhật", @" đã thay đổi", @" đã chia sẻ", @" đã đăng",
-         @" updated", @" changed", @" shared", @" posted"]) {
+         @" updated", @" changed", @" shared", @" posted", @" · ", @" • "]) {
         if ([suffix hasPrefix:prefix]) return YES;
     }
     return NO;
 }
-static BOOL LEMDecorateInline(UILabel *label, NSString *target, UIImage *image, UIColor *color,
+static BOOL LEMDecorateInline(UIView *label, NSString *target, UIImage *image, UIColor *color,
     CGFloat size, CGFloat gap, CGFloat vertical, NSString *signature) {
     NSAttributedString *applied = objc_getAssociatedObject(label,&kLEMInlineApplied);
-    if (applied && [label.attributedText isEqualToAttributedString:applied] &&
+    if (applied && [LEMReadAttributed(label) isEqualToAttributedString:applied] &&
         [objc_getAssociatedObject(label,&kLEMInlineSignature) isEqual:signature]) return YES;
     if (applied) LEMRestoreInline(label);
-    NSAttributedString *original = label.attributedText;
-    if (!original.length || !LEMStatusPrefix(LEMNormalizedName(original.string), target)) return NO;
+    NSAttributedString *original = LEMReadAttributed(label);
+    if (!original.length) return NO;
+    NSString *normalized = LEMNormalizedName(original.string);
+    if (![normalized isEqualToString:target] && !LEMStatusPrefix(normalized,target)) return NO;
     // Preserve the original styled runs, and only insert into a known author
     // prefix. No model, network data or account text is changed.
     NSRange match = [original.string rangeOfString:target options:NSCaseInsensitiveSearch|NSAnchoredSearch];
-    if (match.location == NSNotFound || NSMaxRange(match) >= original.length) return NO;
-    CGFloat iconSize = MIN(size,MAX(10.0,label.font.pointSize));
+    if (match.location == NSNotFound || NSMaxRange(match) > original.length) return NO;
+    UIFont *font = [original attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    if (![font isKindOfClass:UIFont.class]) font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    // Preserve the separate large profile header, handled by its own overlay.
+    if (font.pointSize > 21.0) return NO;
+    CGFloat iconSize = MIN(size,MAX(10.0,font.pointSize));
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(iconSize+gap,iconSize)];
     UIImage *drawn = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
         [[image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal]
@@ -539,13 +569,13 @@ static BOOL LEMDecorateInline(UILabel *label, NSString *target, UIImage *image, 
     }];
     NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
     attachment.image = drawn;
-    attachment.bounds = CGRectMake(0,(label.font.capHeight-iconSize)/2.0-vertical,iconSize+gap,iconSize);
+    attachment.bounds = CGRectMake(0,(font.capHeight-iconSize)/2.0-vertical,iconSize+gap,iconSize);
     NSMutableAttributedString *changed = [original mutableCopy];
     [changed insertAttributedString:[NSAttributedString attributedStringWithAttachment:attachment] atIndex:NSMaxRange(match)];
     objc_setAssociatedObject(label,&kLEMInlineOriginal,original,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(label,&kLEMInlineApplied,[changed copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(label,&kLEMInlineSignature,signature,OBJC_ASSOCIATION_COPY_NONATOMIC);
-    label.attributedText = changed;
+    LEMWriteAttributed(label,changed);
     [gLEMInlineLabels addObject:label];
     return YES;
 }
@@ -553,7 +583,7 @@ static void LEMClearEverywhere(UIWindow *root) {
     NSArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
     for (UIView *v in pool) [v removeFromSuperview];
     objc_setAssociatedObject(root,&kLEMDecorativePool,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (UILabel *label in gLEMInlineLabels.allObjects) LEMRestoreInline(label);
+    for (UIView *label in gLEMInlineLabels.allObjects) LEMRestoreInline(label);
     [gLEMInlineLabels removeAllObjects];
 }
 static void LEMApplyEverywhere(UIWindow *root) {
@@ -586,8 +616,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
-    NSUInteger cursor=0, used=0;
-    while (cursor<queue.count && cursor<1800 && used<20) {
+    NSUInteger cursor=0, used=0, inlineCount=0;
+    NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
+    while (cursor<queue.count && cursor<2300 && used<20) {
         id element = queue[cursor++];
         if ([seen containsObject:element] || [pool containsObject:element] ||
             element == objc_getAssociatedObject(root,&kLEMProfileAccessory)) continue;
@@ -601,13 +632,27 @@ static void LEMApplyEverywhere(UIWindow *root) {
         if ([v isKindOfClass:UILabel.class]) {
             UILabel *uiLabel = (UILabel *)v;
             if (uiLabel.text.length) label = uiLabel.text;
-            if (objc_getAssociatedObject(uiLabel,&kLEMInlineApplied) || LEMStatusPrefix(LEMNormalizedName(label),target)) {
-                if (LEMDecorateInline(uiLabel,target,image,color,size,gap,vertical,signature)) continue;
-            }
             rect = [v convertRect:[uiLabel textRectForBounds:v.bounds limitedToNumberOfLines:1] toView:root];
         }
+        NSString *normalizedLabel = LEMNormalizedName(label);
+        BOOL nameMatch = [normalizedLabel isEqualToString:target] || LEMStatusPrefix(normalizedLabel,target);
+        if (nameMatch) [matchedClasses addObject:cn];
+        if (v && LEMTextViewCompatible(v)) {
+            NSAttributedString *attributed = LEMReadAttributed(v);
+            NSString *text = LEMNormalizedName(attributed.string);
+            BOOL candidate = [text isEqualToString:target] || LEMStatusPrefix(text,target) ||
+                objc_getAssociatedObject(v,&kLEMInlineApplied) != nil;
+            if (candidate && !CGRectIsNull(rect) && CGRectIntersectsRect(root.bounds,rect)) {
+                [matchedClasses addObject:cn];
+                if (LEMDecorateInline(v,target,image,color,size,gap,vertical,signature)) {
+                    inlineCount++;
+                    [rects addObject:[NSValue valueWithCGRect:rect]];
+                    continue;
+                }
+            }
+        }
         if (!CGRectIsNull(rect) && [LEMNormalizedName(label) isEqualToString:target] &&
-            rect.size.height>=13 && rect.size.height<=30 && rect.size.width>=30 &&
+            rect.size.height>=11 && rect.size.height<=30 && rect.size.width>=30 &&
             CGRectGetMinY(rect)>root.safeAreaInsets.top+15 &&
             CGRectGetMaxY(rect)<CGRectGetHeight(root.bounds)-root.safeAreaInsets.bottom-45) {
             BOOL duplicate=NO;
@@ -623,7 +668,16 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     if ([container isKindOfClass:UIView.class]) anchor=container;
                 }
                 UIView *host=anchor.superview;
-                if (host && host.window==root && !host.clipsToBounds) {
+                // Find the closest ancestor with room for the badge, without
+                // escaping its scroll cell or attaching to the whole screen.
+                for (NSUInteger depth=0; host && depth<3; depth++) {
+                    CGRect local = [host convertRect:frame fromView:root];
+                    if (CGRectContainsRect(host.bounds,local)) break;
+                    if ([host isKindOfClass:UIScrollView.class] || host==root) { host=nil;break; }
+                    host=host.superview;
+                }
+                if (host && host!=root && host.window==root &&
+                    CGRectContainsRect(host.bounds,[host convertRect:frame fromView:root])) {
                     UIImageView *badge;
                     if (used<pool.count) badge=(UIImageView *)pool[used];
                     else {
@@ -653,6 +707,15 @@ static void LEMApplyEverywhere(UIWindow *root) {
         }
     }
     for (NSUInteger i=used;i<pool.count;i++) [pool[i] removeFromSuperview];
+    // Diagnostic logs contain class names and counts only, never account names.
+    static CFAbsoluteTime lastReport=0;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (now-lastReport>8.0) {
+        lastReport=now;
+        FBPTraceEmit([NSString stringWithFormat:@"[LEM badges] nodes=%lu inline=%lu overlay=%lu classes=%@",
+            (unsigned long)cursor,(unsigned long)inlineCount,(unsigned long)used,
+            [[matchedClasses allObjects] componentsJoinedByString:@","]]);
+    }
 }
 
 static void LEMStartProfileDecoration(void) {
