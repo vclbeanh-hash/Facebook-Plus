@@ -1128,6 +1128,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
 @property(nonatomic,strong) UISegmentedControl *motion;
 @property(nonatomic,strong) UISlider *speed;
 @property(nonatomic,strong) UISlider *glass;
+@property(nonatomic,strong) UILabel *glassValue;
 @property(nonatomic,strong) UITextField *nameField;
 @property(nonatomic,strong) UITextField *hexField;
 @property(nonatomic,strong) UITextField *sequenceField;
@@ -1141,7 +1142,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     UIStackView *row=[[UIStackView alloc] init]; row.alignment=UIStackViewAlignmentCenter; row.spacing=10;
     [row addArrangedSubview:[self label:title]];
     [row addArrangedSubview:[[UIView alloc] init]];
-    UISwitch *sw=[[UISwitch alloc] init]; sw.accessibilityIdentifier=key; sw.on=FBPEnabled(key);
+    UISwitch *sw=[[UISwitch alloc] init]; sw.accessibilityIdentifier=key; sw.on=FBPEnabled(key); sw.onTintColor=LEMStudioColor();
     [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
     [row addArrangedSubview:sw]; [self.stack addArrangedSubview:row];
 }
@@ -1196,15 +1197,16 @@ static UIImage *LEMIconDecode(NSURL *url) {
         [button addTarget:self action:@selector(color:) forControlEvents:UIControlEventTouchUpInside]; [colors addArrangedSubview:button];
     }
     [self.stack addArrangedSubview:colors];
-    [self.stack addArrangedSubview:[self label:@"Độ trong suốt của kính"]];
-    self.glass=[[UISlider alloc] init]; self.glass.minimumValue=0; self.glass.maximumValue=1;
+    self.glassValue=[self label:@"Độ trong suốt của kính"]; [self.stack addArrangedSubview:self.glassValue];
+    self.glass=[[UISlider alloc] init]; self.glass.minimumValue=0; self.glass.maximumValue=1; self.glass.minimumTrackTintColor=LEMStudioColor(); self.glass.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:0.25];
     self.glass.value=[FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]; [self.glass addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.glass];
     [self.stack addArrangedSubview:[self label:@"Animated Emoji (trang cá nhân và icon nổi)"]];
     self.motion=[[UISegmentedControl alloc] initWithItems:@[@"Tắt",@"Glow",@"Nhảy",@"Pulse",@"Lắc",@"Fade"]];
+    self.motion.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
     self.motion.selectedSegmentIndex=MAX(0,MIN(5,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemStudioMotion"]));
     [self.motion addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.motion];
     [self.stack addArrangedSubview:[self label:@"Tốc độ chuyển động"]];
-    self.speed=[[UISlider alloc] init]; self.speed.minimumValue=0.5; self.speed.maximumValue=2;
+    self.speed=[[UISlider alloc] init]; self.speed.minimumValue=0.5; self.speed.maximumValue=2; self.speed.minimumTrackTintColor=LEMStudioColor(); self.speed.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:0.25];
     self.speed.value=[FBPPrefs.shared doubleForKey:@"lemStudioSpeed"]; [self.speed addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.speed];
     [self addSwitch:@"Tự đổi emoji mỗi 6 giây (trang cá nhân)" key:@"lemStudioRotate"];
     self.sequenceField=[self field:@"Chuỗi emoji trang trí, cách nhau bằng dấu cách" key:@"lemStudioSequence" fallback:@"🐰 🌸 🦋 💖"];
@@ -1236,7 +1238,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
 - (void)sliders:(id)sender { (void)sender; [FBPPrefs.shared setDouble:self.motion.selectedSegmentIndex forKey:@"lemStudioMotion"]; [FBPPrefs.shared setDouble:self.speed.value forKey:@"lemStudioSpeed"]; [FBPPrefs.shared setDouble:self.glass.value forKey:@"lemGlassTransparency"]; [FBPPrefs.shared commit]; [self refresh]; }
 - (void)refresh {
     UIColor *color=LEMStudioColor(); self.brandPreview.text=[FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
-    self.brandPreview.textColor=color; self.glassPreview.backgroundColor=[color colorWithAlphaComponent:(1-self.glass.value)*0.65];
+    self.brandPreview.textColor=color; self.glassPreview.backgroundColor=[color colorWithAlphaComponent:(1-self.glass.value)*0.24];
+    self.glassValue.text=[NSString stringWithFormat:@"Độ trong suốt của kính: %.0f%%",self.glass.value*100];
+    self.glass.minimumTrackTintColor=color; self.speed.minimumTrackTintColor=color;
+    self.motion.selectedSegmentTintColor=[color colorWithAlphaComponent:0.6];
     self.emojiPreview.image=LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage() ?: LEMRenderEmoji(@"🐰");
     LEMStudioAnimate(self.emojiPreview);
 }
