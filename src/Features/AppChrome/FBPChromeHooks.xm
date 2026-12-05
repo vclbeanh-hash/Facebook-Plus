@@ -2,6 +2,7 @@
 
 #import "FBPlus.h"
 #import "FBPPrefs.h"
+#import "LEMCustomBadge.h"
 #import "FBPHeaders.h"
 #import "FBPTrace.h"
 #import "FBPResources.h"
@@ -447,7 +448,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
-    BOOL labeled = selected == 5;
+    UIImage *customEmoji = LEMDecorativeEmojiImage();
+    BOOL labeled = selected == 5 && !customEmoji;
     CGFloat width = size + (labeled ? 39.0 : 0.0);
     CGFloat gap = MAX(0.0, MIN(32.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
     CGFloat vertical = MAX(-12.0, MIN(12.0, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
@@ -518,7 +520,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     unsigned int rgb = p ? palette[p].unsignedIntValue : defaults[index].unsignedIntValue;
     UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1.0];
     UIImageView *image = (UIImageView *)[accessory viewWithTag:1];
-    image.image = [UIImage systemImageNamed:symbols[index]] ?: [UIImage systemImageNamed:@"star.fill"];
+    image.image = customEmoji ?: [UIImage systemImageNamed:symbols[index]] ?: [UIImage systemImageNamed:@"star.fill"];
     image.tintColor = color;
     image.frame = CGRectMake(0,2,size,size);
     image.layer.shadowColor = color.CGColor;
@@ -528,7 +530,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     UILabel *caption = (UILabel *)[accessory viewWithTag:2];
     caption.text = @"Demo";
     caption.frame = CGRectMake(size+3,0,36,size+4);
-    caption.hidden = index != 5;
+    caption.hidden = !labeled;
     if (accessory.superview != host) [host addSubview:accessory];
     if (!CGRectEqualToRect(accessory.frame, localFrame)) accessory.frame = localFrame;
     accessory.hidden = NO;
@@ -605,8 +607,9 @@ static BOOL LEMDecorateInline(UIView *label, NSString *target, UIImage *image, U
     CGFloat iconSize = MIN(size,MAX(10.0,font.pointSize));
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(iconSize+gap,iconSize)];
     UIImage *drawn = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
-        [[image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal]
-            drawInRect:CGRectMake(gap,0,iconSize,iconSize)];
+        UIImage *drawImage = image.renderingMode == UIImageRenderingModeAlwaysOriginal ? image :
+            [image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [drawImage drawInRect:CGRectMake(gap,0,iconSize,iconSize)];
     }];
     NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
     attachment.image = drawn;
@@ -630,10 +633,11 @@ static void LEMClearEverywhere(UIWindow *root) {
 static void LEMApplyEverywhere(UIWindow *root) {
     if (!root || !NSThread.isMainThread) return;
     NSInteger index = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    UIImage *customEmoji = LEMDecorativeEmojiImage();
     NSString *symbol = LEMDecorativeSymbol(index);
     NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
     if (!FBPEnabled(@"lemProfileDecorationEnabled") || !FBPEnabled(@"lemBadgeEverywhere") ||
-        !symbol.length || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        (!symbol.length && !customEmoji) || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearEverywhere(root); return;
     }
     if (!gLEMInlineLabels) gLEMInlineLabels = [NSHashTable weakObjectsHashTable];
@@ -643,11 +647,11 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSInteger p = MAX(0,MIN(4,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
     unsigned rgb = p ? palette[p].unsignedIntValue : defaults[index].unsignedIntValue;
     UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
-    UIImage *image = [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"star.fill"];
+    UIImage *image = customEmoji ?: [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"star.fill"];
     CGFloat size = MIN(19, MAX(12,[FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     CGFloat gap = MIN(12.0, MAX(3.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"] / 2.0));
     CGFloat vertical = MAX(-8,MIN(8,[FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
-    NSString *signature = [NSString stringWithFormat:@"%@/%ld/%u/%.1f/%.1f/%.1f",target,(long)index,rgb,size,gap,vertical];
+    NSString *signature = [NSString stringWithFormat:@"%@/%ld/%u/%.1f/%.1f/%.1f/%@",target,(long)index,rgb,size,gap,vertical,LEMSelectedDecorativeEmoji()];
     NSMutableArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
     if (!pool) {
         pool = [NSMutableArray array];
