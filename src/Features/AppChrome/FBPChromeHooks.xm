@@ -965,6 +965,7 @@ static void LEMStartProfileDecoration(void) {
                 LEMRefreshWordmark(activeWindow);
                 LEMRefreshSakuraEffects(activeWindow);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
+                    gLEMConfirmedProfileWindow=nil; gLEMConfirmedProfileNameRect=CGRectNull;
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
                     LEMClearEverywhere(lastWindow);
@@ -1809,7 +1810,31 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     BOOL confirmed=gLEMConfirmedProfileWindow==window && !CGRectIsNull(gLEMConfirmedProfileNameRect) &&
         !LEMBrandGeometry(gLEMBrandView,window);
     gLEMChristmasProfileVisible=confirmed || (profileMarker && profileOwnMarker && avatars.count>0);
-    // Only a confirmed empty profile cover, never an existing user image.
+    // Facebook 589 sometimes uses a gradient layer rather than an empty image
+    // for its default cover. Decorate only a named cover placeholder without media.
+    if (gLEMChristmasProfileVisible && !emptyCover) {
+        for (UIView *candidate in queue) {
+            if (!candidate.window || candidate.window!=window || candidate.hidden) continue;
+            NSString *name=NSStringFromClass(candidate.class).lowercaseString;
+            NSString *ident=candidate.accessibilityIdentifier.lowercaseString ?: @"";
+            if (![name containsString:@"coverphoto"] && ![name containsString:@"profilecover"] &&
+                ![ident containsString:@"cover_photo"] && ![ident containsString:@"coverphoto"]) continue;
+            CGRect r=[candidate convertRect:candidate.bounds toView:window];
+            if (r.size.width<width*0.88 || r.size.height<height*0.15 || r.size.height>height*0.38 ||
+                CGRectGetMinY(r)>window.safeAreaInsets.top+35) continue;
+            NSMutableArray<CALayer *> *layers=[NSMutableArray arrayWithObject:candidate.layer];
+            CALayer *placeholder=nil; BOOL media=NO;
+            for (NSUInteger j=0;j<layers.count && j<180;j++) {
+                CALayer *layer=layers[j];
+                if (layer==gLEMChristmasCoverArt) continue;
+                if (layer.contents) {media=YES;break;}
+                if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=r.size.width*0.85) placeholder=layer;
+                [layers addObjectsFromArray:layer.sublayers ?: @[]];
+            }
+            // Prefer a directly hosted gradient so decorations stay below controls.
+            if (!media && placeholder && placeholder.superlayer==candidate.layer) {emptyCover=candidate;break;}
+        }
+    }
     if (!gLEMChristmasProfileVisible) emptyCover=nil;
     if (gLEMChristmasEmptyCover!=emptyCover || (emptyCover && !CGRectEqualToRect(gLEMChristmasCoverArt.frame,emptyCover.bounds))) {
         [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=emptyCover;
@@ -1820,7 +1845,12 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             scene.contentsGravity=kCAGravityResizeAspect;
             CGFloat w=MIN(sky.bounds.size.width*0.7,sky.bounds.size.height*1.3);
             scene.frame=CGRectMake((sky.bounds.size.width-w)/2,0,w,sky.bounds.size.height);
-            [sky addSublayer:scene]; [emptyCover.layer addSublayer:sky]; gLEMChristmasCoverArt=sky;
+            [sky addSublayer:scene];
+            CALayer *gradient=nil;
+            for (CALayer *layer in emptyCover.layer.sublayers) if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=emptyCover.bounds.size.width*0.85) {gradient=layer;break;}
+            if (gradient) [emptyCover.layer insertSublayer:sky above:gradient];
+            else [emptyCover.layer insertSublayer:sky atIndex:0];
+            gLEMChristmasCoverArt=sky;
         }
     }
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
