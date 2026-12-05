@@ -335,7 +335,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
 
 // Comment glass: apply only to a recognizable presented comment controller.
 // Keep the content cells, editor, keyboard and touch routing intact.
-// LEM local decoration, with a clearly identified non-verification checkmark.
+// LEM local decoration. Plain unsealed checkmarks are decorative, not verification badges.
 // Use the actual visible accessibility text (including ComponentKit elements),
 // rather than assuming the page is backed by FBProfile* and UILabel.
 static char kLEMProfileAccessory;
@@ -447,7 +447,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
-    BOOL labeled = selected < 3 || selected == 5;
+    BOOL labeled = selected == 5;
     CGFloat width = size + (labeled ? 39.0 : 0.0);
     CGFloat gap = MAX(0.0, MIN(32.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
     CGFloat vertical = MAX(-12.0, MIN(12.0, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
@@ -507,7 +507,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         [accessory addSubview:caption];
         objc_setAssociatedObject(root, &kLEMProfileAccessory, accessory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSArray<NSString *> *symbols = @[@"checkmark.circle", @"checkmark.circle", @"checkmark.circle",
+    NSArray<NSString *> *symbols = @[@"checkmark", @"checkmark", @"checkmark",
         @"crown.fill", @"diamond.fill", @"shield.lefthalf.filled", @"star.fill", @"flame.fill",
         @"heart.fill", @"sparkles", @"moon.stars.fill", @"bolt.fill", @"hare.fill"];
     NSArray<NSNumber *> *defaults = @[@0x168AFF,@0xE9B949,@0xA8B5C7,@0xEBC46C,@0x66D9FF,@0x36C98B,
@@ -528,7 +528,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     UILabel *caption = (UILabel *)[accessory viewWithTag:2];
     caption.text = @"Demo";
     caption.frame = CGRectMake(size+3,0,36,size+4);
-    caption.hidden = index >= 3 && index != 5;
+    caption.hidden = index != 5;
     if (accessory.superview != host) [host addSubview:accessory];
     if (!CGRectEqualToRect(accessory.frame, localFrame)) accessory.frame = localFrame;
     accessory.hidden = NO;
