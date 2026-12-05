@@ -1091,7 +1091,7 @@ static void LEMStudioBrand(UIImageView *logo) {
     static NSCache<NSString *,UIImage *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ cache=[[NSCache alloc] init]; cache.countLimit=20; });
-    NSString *sig=[NSString stringWithFormat:@"%@/%@/%.1fx%.1f/%ld",name,[FBPPrefs.shared stringForKey:@"lemStudioColor"],sz.width,sz.height,(long)logo.traitCollection.userInterfaceStyle];
+    NSString *sig=[NSString stringWithFormat:@"%@/%@/%d/%.1fx%.1f/%ld",name,[FBPPrefs.shared stringForKey:@"lemStudioColor"],LEMStudioThemeEnabled(),sz.width,sz.height,(long)logo.traitCollection.userInterfaceStyle];
     UIImage *img=[cache objectForKey:sig];
     if (!img) {
         UIFont *font=[UIFont systemFontOfSize:sz.height*0.83 weight:UIFontWeightHeavy];
@@ -1111,6 +1111,7 @@ static CFAbsoluteTime gFBPWordmarkSearchedAt = 0;
 static void FBPAttachWordmarkGesture(UIView *bar) {
     UIView *attached = gFBPWordmarkTarget;
     if (attached && attached.window && gLEMBrandImage.window) { LEMStudioBrand(gLEMBrandImage); return; }
+    if (attached && attached.window && !FBPEnabled(@"lemStudioEnabled")) return;
 
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - gFBPWordmarkSearchedAt < 1.0) return;
