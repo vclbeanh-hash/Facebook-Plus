@@ -90,15 +90,59 @@ static UIVisualEffect *LEMTabEffect(BOOL pure) {
 }
 static char kLEMEffectStyle;
 // Own glass layers only: this never changes Facebook's tap targets.
+// Small vector decorations; no external resources or changes to feed images.
+static UIImage *LEMChristmasHat(void) {
+    static UIImage *hat; static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40,30)];
+        hat=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx){
+            UIBezierPath *p=[UIBezierPath bezierPath];
+            [p moveToPoint:CGPointMake(7,23)];
+            [p addCurveToPoint:CGPointMake(25,3) controlPoint1:CGPointMake(9,6) controlPoint2:CGPointMake(16,1)];
+            [p addQuadCurveToPoint:CGPointMake(36,13) controlPoint:CGPointMake(34,4)];
+            [p addLineToPoint:CGPointMake(26,12)];
+            [p addLineToPoint:CGPointMake(29,23)]; [p closePath];
+            [[UIColor colorWithRed:0.82 green:0.08 blue:0.14 alpha:1] setFill]; [p fill];
+            [[UIColor colorWithRed:0.99 green:0.97 blue:0.94 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(4,20,28,7) cornerRadius:3.5] fill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(31,9,8,8)] fill];
+        }];
+    }); return hat;
+}
+static char kLEMChristmasSnowEdge;
 static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     if (!glass) return;
     BOOL festive=LEMChristmasTheme();
     glass.layer.borderWidth=festive ? 0.8 : 0;
     glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.58].CGColor : NULL;
-    if (festive && nativeTab) {
-        glass.layer.cornerRadius=CGRectGetHeight(glass.bounds)/2;
-        glass.layer.cornerCurve=kCACornerCurveContinuous;
+    CAShapeLayer *snow=objc_getAssociatedObject(glass,&kLEMChristmasSnowEdge);
+    if (!festive || !nativeTab || CGRectGetWidth(glass.bounds)<100 || CGRectGetHeight(glass.bounds)<20) {
+        [snow removeFromSuperlayer];
+        objc_setAssociatedObject(glass,&kLEMChristmasSnowEdge,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
     }
+    glass.layer.cornerRadius=CGRectGetHeight(glass.bounds)/2;
+    glass.layer.cornerCurve=kCACornerCurveContinuous;
+    if (snow && CGRectEqualToRect(snow.frame,glass.bounds)) return;
+    [snow removeFromSuperlayer];
+    snow=[CAShapeLayer layer]; snow.frame=glass.bounds;
+    snow.fillColor=[UIColor colorWithRed:1 green:0.98 blue:0.95 alpha:0.95].CGColor;
+    CGFloat w=CGRectGetWidth(glass.bounds), radius=CGRectGetHeight(glass.bounds)/2;
+    CGFloat left=radius*0.7, right=w-left;
+    UIBezierPath *p=[UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(left,4)];
+    [p addQuadCurveToPoint:CGPointMake(radius,0.6) controlPoint:CGPointMake(left+4,0.6)];
+    [p addLineToPoint:CGPointMake(w-radius,0.6)];
+    [p addQuadCurveToPoint:CGPointMake(right,4) controlPoint:CGPointMake(right-4,0.6)];
+    NSUInteger segments=MAX(4,(NSUInteger)((right-left)/20));
+    for (NSUInteger i=0;i<segments;i++) {
+        CGFloat x=right-(right-left)*(i+1)/segments;
+        CGFloat mid=right-(right-left)*(i+0.5)/segments;
+        [p addQuadCurveToPoint:CGPointMake(x,4+(i%3)) controlPoint:CGPointMake(mid,8+(i%4)*1.2)];
+    }
+    [p closePath]; snow.path=p.CGPath;
+    [glass.layer addSublayer:snow];
+    objc_setAssociatedObject(glass,&kLEMChristmasSnowEdge,snow,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     if (!bar || !NSThread.isMainThread) return;
@@ -1139,17 +1183,30 @@ static void LEMRestoreWordmark(void) {
 // Static multicolour fairy lights, clipped to the local wordmark's lower edge.
 // No flashing, no hit testing, no change to the user's stored logo string.
 static char kLEMChristmasGarland;
+static char kLEMChristmasHatLayer;
+static char kLEMChristmasLightState;
 static void LEMUpdateChristmasGarland(UILabel *label) {
     CALayer *garland=objc_getAssociatedObject(label,&kLEMChristmasGarland);
+    CALayer *hat=objc_getAssociatedObject(label,&kLEMChristmasHatLayer);
     if (!LEMChristmasTheme() || label.bounds.size.width<45 || label.bounds.size.height<24) {
-        [garland removeFromSuperlayer];
+        [garland removeFromSuperlayer]; [hat removeFromSuperlayer];
         objc_setAssociatedObject(label,&kLEMChristmasGarland,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(label,&kLEMChristmasHatLayer,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    CGRect frame=CGRectMake(2,label.bounds.size.height-4,MAX(0,label.bounds.size.width-4),4);
-    if (garland && CGRectEqualToRect(garland.frame,frame)) return;
+    if (!hat) {
+        hat=[CALayer layer]; hat.contents=(__bridge id)LEMChristmasHat().CGImage;
+        hat.contentsGravity=kCAGravityResizeAspect; [label.layer addSublayer:hat];
+        objc_setAssociatedObject(label,&kLEMChristmasHatLayer,hat,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    hat.frame=CGRectMake(0,-5,22,16.5);
+    BOOL glow=LEMStudioMotionAllowed() && !NSProcessInfo.processInfo.lowPowerModeEnabled;
+    CGRect frame=CGRectMake(2,label.bounds.size.height-5,MAX(0,label.bounds.size.width-4),5);
+    if (garland && CGRectEqualToRect(garland.frame,frame) &&
+        [objc_getAssociatedObject(label,&kLEMChristmasLightState) boolValue]==glow) return;
+    objc_setAssociatedObject(label,&kLEMChristmasLightState,@(glow),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [garland removeFromSuperlayer];
-    garland=[CALayer layer]; garland.frame=frame; garland.masksToBounds=YES;
+    garland=[CALayer layer]; garland.frame=frame; garland.masksToBounds=NO;
     [label.layer addSublayer:garland];
     objc_setAssociatedObject(label,&kLEMChristmasGarland,garland,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray<UIColor *> *colors=@[LEMChristmasRed(),LEMChristmasGold(),LEMChristmasGreen()];
@@ -1159,7 +1216,15 @@ static void LEMUpdateChristmasGarland(UILabel *label) {
         CALayer *bulb=[CALayer layer];
         bulb.frame=CGRectMake(width*(i+0.5)/count-1.5,0.5,3,3);
         bulb.cornerRadius=1.5; bulb.backgroundColor=colors[i%colors.count].CGColor;
+        bulb.shadowColor=bulb.backgroundColor; bulb.shadowOpacity=0.7; bulb.shadowRadius=2; bulb.shadowOffset=CGSizeZero;
         [garland addSublayer:bulb];
+        if (glow) {
+            CABasicAnimation *pulse=[CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+            pulse.fromValue=@0.25; pulse.toValue=@0.85; pulse.duration=1.8+(i%3)*0.35;
+            pulse.autoreverses=YES; pulse.repeatCount=HUGE_VALF;
+            pulse.beginTime=[bulb convertTime:CACurrentMediaTime() fromLayer:nil]-i*0.3;
+            [bulb addAnimation:pulse forKey:@"lem.christmas.glow"];
+        }
     }
 }
 static void LEMStudioBrand(UIView *logo) {
