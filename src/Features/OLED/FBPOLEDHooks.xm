@@ -42,7 +42,7 @@ static void FBPGreyDiagSwitch(BOOL on);
 #endif
 
 static void FBPRefreshOLED(void) {
-    BOOL sakura = FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura");
+    BOOL sakura = FBPEnabled(@"lemStudioSakura");
     if (sakura != gLEMSakura) gLEMPaletteChanged = YES;
     gLEMSakura = sakura;
     gOLEDEnabled = sakura || FBPEnabled(FBPKeyOLED);
