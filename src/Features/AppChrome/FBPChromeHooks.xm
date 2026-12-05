@@ -1482,9 +1482,62 @@ static void LEMChristmasPaintText(UIView *v, UIColor *accent) {
     NSAttributedString *actual=LEMReadAttributed(v);
     if ([actual isEqualToAttributedString:paint]) [gLEMChristmasTextPaint setObject:@[[source copy],[actual copy]] forKey:v];
 }
+// Some FDS/Bloks controls render their blue background as a shape layer,
+// not a UIView background. Keep original paint and restore on reuse.
+static NSMapTable<CALayer *, NSDictionary *> *gLEMNoelLayerPaint;
+static CGColorRef LEMNoelLayerColor(CALayer *layer, NSString *key) {
+    if ([key isEqualToString:@"fill"] && [layer isKindOfClass:CAShapeLayer.class]) return ((CAShapeLayer *)layer).fillColor;
+    if ([key isEqualToString:@"stroke"] && [layer isKindOfClass:CAShapeLayer.class]) return ((CAShapeLayer *)layer).strokeColor;
+    return layer.backgroundColor;
+}
+static void LEMNoelWriteLayer(CALayer *layer, NSString *key, CGColorRef color) {
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if ([key isEqualToString:@"fill"] && [layer isKindOfClass:CAShapeLayer.class]) ((CAShapeLayer *)layer).fillColor=color;
+    else if ([key isEqualToString:@"stroke"] && [layer isKindOfClass:CAShapeLayer.class]) ((CAShapeLayer *)layer).strokeColor=color;
+    else layer.backgroundColor=color;
+    [CATransaction commit];
+}
+static void LEMNoelRestoreLayers(NSHashTable<CALayer *> *seen) {
+    for (CALayer *layer in gLEMNoelLayerPaint.keyEnumerator.allObjects) {
+        if ([seen containsObject:layer]) continue;
+        NSDictionary *records=[gLEMNoelLayerPaint objectForKey:layer];
+        for (NSString *key in records) {
+            NSArray *pair=records[key]; CGColorRef current=LEMNoelLayerColor(layer,key);
+            if (current && CGColorEqualToColor(current,((UIColor *)pair[1]).CGColor))
+                LEMNoelWriteLayer(layer,key,((UIColor *)pair[0]).CGColor);
+        }
+        [gLEMNoelLayerPaint removeObjectForKey:layer];
+    }
+}
+static void LEMNoelPaintActionLayers(UIView *v, UIColor *accent, NSHashTable<CALayer *> *seen) {
+    if (!LEMChristmasTheme() || v.bounds.size.height>80 || v.bounds.size.width>300) return;
+    if (!gLEMNoelLayerPaint) gLEMNoelLayerPaint=[NSMapTable weakToStrongObjectsMapTable];
+    NSMutableArray<CALayer *> *queue=[NSMutableArray arrayWithArray:v.layer.sublayers ?: @[]];
+    for (NSUInteger i=0;i<queue.count && i<30;i++) {
+        CALayer *layer=queue[i];
+        if ([layer.delegate isKindOfClass:UIView.class] || layer.contents || layer.hidden) continue;
+        if (layer.bounds.size.width>v.bounds.size.width+2 || layer.bounds.size.height>v.bounds.size.height+2) continue;
+        [queue addObjectsFromArray:layer.sublayers ?: @[]];
+        NSMutableDictionary *records=[[gLEMNoelLayerPaint objectForKey:layer] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSArray *keys=[layer isKindOfClass:CAShapeLayer.class]?@[@"bg",@"fill",@"stroke"]:@[@"bg"];
+        for (NSString *key in keys) {
+            CGColorRef raw=LEMNoelLayerColor(layer,key); if (!raw) { [records removeObjectForKey:key]; continue; }
+            UIColor *current=[UIColor colorWithCGColor:raw];
+            NSArray *pair=records[key];
+            UIColor *source=pair.count==2 && CGColorEqualToColor(raw,((UIColor *)pair[1]).CGColor)?pair[0]:current;
+            if (!LEMAccentBlue(source,v)) { [records removeObjectForKey:key]; continue; }
+            UIColor *target=[accent colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
+            if (!CGColorEqualToColor(raw,target.CGColor)) LEMNoelWriteLayer(layer,key,target.CGColor);
+            records[key]=@[source,target];
+        }
+        if (records.count) { [seen addObject:layer]; [gLEMNoelLayerPaint setObject:records forKey:layer]; }
+        else [gLEMNoelLayerPaint removeObjectForKey:layer];
+    }
+}
 static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     if (!gLEMSakuraPaint) gLEMSakuraPaint=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
+    NSHashTable<CALayer *> *seenLayers=[NSHashTable weakObjectsHashTable];
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
     for (NSUInteger i=0;i<queue.count && i<1800;i++) {
         UIView *v=queue[i];
@@ -1525,6 +1578,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
             }
             LEMAccentApply(v,@"tint",actionColor);
             LEMAccentApply(v,v.backgroundColor?@"bg":@"layerbg",actionColor);
+            if (profileAction) LEMNoelPaintActionLayers(v,actionColor,seenLayers);
             if (profileAction) LEMChristmasPaintText(v,LEMChristmasGold());
             if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",actionColor);
             if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",actionColor);
@@ -1536,6 +1590,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
                 if (profileAction && ![child isKindOfClass:UIImageView.class]) {
                     [seen addObject:child]; LEMAccentApply(child,child.backgroundColor?@"bg":@"layerbg",actionColor);
                     LEMChristmasPaintText(child,LEMChristmasGold());
+                    LEMNoelPaintActionLayers(child,actionColor,seenLayers);
                     [children addObjectsFromArray:child.subviews];
                 }
                 if ([child isKindOfClass:UILabel.class]) {
@@ -1553,6 +1608,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     }
     for (UIView *v in gLEMChristmasTextPaint.keyEnumerator.allObjects)
         if (!LEMChristmasTheme() || ![seen containsObject:v]) LEMChristmasRestoreText(v);
+    LEMNoelRestoreLayers(seenLayers);
     static CFAbsoluteTime lastAccentLog=0;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
     if (LEMChristmasTheme() && now-lastAccentLog>12) {
@@ -1562,7 +1618,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
             if (classes.count>=12) break;
             [classes addObject:NSStringFromClass(v.class)];
         }
-        FBPTraceLine(@"[LEM Noel] accents=%lu rich=%lu classes=%@",(unsigned long)gLEMSakuraPaint.count,(unsigned long)gLEMChristmasTextPaint.count,[classes componentsJoinedByString:@"; "]);
+        FBPTraceLine(@"[LEM Noel] accents=%lu rich=%lu layers=%lu classes=%@",(unsigned long)gLEMSakuraPaint.count,(unsigned long)gLEMChristmasTextPaint.count,(unsigned long)gLEMNoelLayerPaint.count,[classes componentsJoinedByString:@"; "]);
     }
 }
 // Five notched petals, a pale center and subtle stamens; not a heart silhouette.
@@ -2144,6 +2200,7 @@ static void LEMRefreshSakuraEffects(UIWindow *window) {
     BOOL enabled=window && FBPEnabled(@"lemStudioSakura") &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     if (!enabled || !FBPEnabled(@"lemSakuraAccent") || window!=gLEMSakuraWindow) {
+        LEMNoelRestoreLayers(nil);
         for (UIView *v in gLEMChristmasTextPaint.keyEnumerator.allObjects) LEMChristmasRestoreText(v);
         for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects)
             LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
