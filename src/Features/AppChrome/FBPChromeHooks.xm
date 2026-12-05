@@ -2042,7 +2042,54 @@ static void LEMLayoutChristmasSleigh(UIView *logo) {
     }
     if (!CGRectEqualToRect(gLEMChristmasMoon.frame,frame)) gLEMChristmasMoon.frame=frame;
 }
+static NSMapTable<UIView *, CALayer *> *gLEMPremiumCaps;
+static void LEMPremiumClearCaps(NSHashTable<UIView *> *seen) {
+    for (UIView *v in gLEMPremiumCaps.keyEnumerator.allObjects) {
+        if ([seen containsObject:v]) continue;
+        [[gLEMPremiumCaps objectForKey:v] removeFromSuperlayer];
+        [gLEMPremiumCaps removeObjectForKey:v];
+    }
+}
+static void LEMPremiumDecorateCaps(NSArray<UIView *> *nodes, UIWindow *window, BOOL feed, BOOL profile) {
+    if (!feed && !profile) { LEMPremiumClearCaps(nil); return; }
+    if (!gLEMPremiumCaps) gLEMPremiumCaps=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<NSValue *> *rects=[NSMutableArray array];
+    CGFloat top=window.safeAreaInsets.top, width=window.bounds.size.width;
+    for (UIView *v in nodes) {
+        if (v.window!=window || v.hidden || v.alpha<0.05 || [v.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
+        CGRect r=[v convertRect:v.bounds toView:window];
+        NSString *cn=NSStringFromClass(v.class).lowercaseString;
+        BOOL small=r.size.width>=24 && r.size.width<=58 && r.size.height>=24 && r.size.height<=64;
+        if (!small || CGRectGetMinY(r)<top-4 || CGRectGetMaxY(r)>top+78) continue;
+        if (CGRectGetMidX(r)>width*0.18 && CGRectGetMidX(r)<width*0.72) continue;
+        NSString *label=LEMNormalizedName(v.accessibilityLabel);
+        BOOL known=[@[@"menu",@"trình đơn",@"messenger",@"tin nhắn",@"tạo",@"create",@"chỉnh sửa",@"edit",@"tùy chọn",@"options",@"more",@"thêm"] containsObject:label];
+        BOOL control=[v isKindOfClass:UIControl.class] || [cn containsString:@"touchstate"] || [cn containsString:@"button"];
+        if (!control && !known) continue;
+        BOOL inNav=NO;
+        for (UIView *p=v.superview;p && p!=window;p=p.superview) {
+            NSString *name=NSStringFromClass(p.class).lowercaseString;
+            if ([name containsString:@"navigationbar"] || [name containsString:@"navheader"]) {inNav=YES; break;}
+        }
+        if (!inNav && !known) continue;
+        BOOL duplicate=NO;
+        for (NSValue *value in rects) if (fabs(CGRectGetMidX(value.CGRectValue)-CGRectGetMidX(r))<15) {duplicate=YES;break;}
+        if (duplicate) continue;
+        [seen addObject:v]; [rects addObject:[NSValue valueWithCGRect:r]];
+        CGRect capFrame=CGRectMake(v.bounds.origin.x+v.bounds.size.width*0.13,v.bounds.origin.y+1,v.bounds.size.width*0.74,MIN(7,v.bounds.size.height*0.18));
+        CALayer *cap=[gLEMPremiumCaps objectForKey:v];
+        if (!cap || cap.superlayer!=v.layer) {
+            [cap removeFromSuperlayer]; cap=[CALayer layer]; cap.zPosition=15;
+            [v.layer addSublayer:cap]; [gLEMPremiumCaps setObject:cap forKey:v];
+        }
+        if (!CGRectEqualToRect(cap.frame,capFrame)) LEMPremiumSnowLayer(cap,capFrame);
+        if (rects.count>=4) break;
+    }
+    LEMPremiumClearCaps(seen);
+}
 static void LEMChristmasClearFrames(void) {
+    LEMPremiumClearCaps(nil);
     LEMChristmasClearDividers();
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects)
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
@@ -2154,7 +2201,8 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     if (profileDetected && !feedVisible) gLEMChristmasProfileSeenAt=scanNow;
     BOOL avatarStillHere=gLEMChristmasLastAvatar.window==window && [avatars containsObject:gLEMChristmasLastAvatar];
     gLEMChristmasProfileVisible=!feedVisible && (profileDetected || (avatarStillHere && scanNow-gLEMChristmasProfileSeenAt<2.0));
-    LEMChristmasApplyDividers(visibleNodes,window,gLEMChristmasProfileVisible || LEMBrandGeometry(gLEMBrandView,window));
+    LEMChristmasApplyDividers(visibleNodes,window,gLEMChristmasProfileVisible || feedVisible);
+    LEMPremiumDecorateCaps(visibleNodes,window,feedVisible,gLEMChristmasProfileVisible);
     // Facebook 589 sometimes uses a gradient layer rather than an empty image
     // for its default cover. Decorate only a named cover placeholder without media.
     if (gLEMChristmasProfileVisible && !emptyCover) {
