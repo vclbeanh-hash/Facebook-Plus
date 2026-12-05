@@ -113,8 +113,8 @@ static char kLEMChristmasSnowEdge;
 static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     if (!glass) return;
     BOOL festive=LEMChristmasTheme();
-    glass.layer.borderWidth=festive ? 0.8 : 0;
-    glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.58].CGColor : NULL;
+    glass.layer.borderWidth=festive ? 1.3 : 0;
+    glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.90].CGColor : NULL;
     CAShapeLayer *snow=objc_getAssociatedObject(glass,&kLEMChristmasSnowEdge);
     if (!festive || !nativeTab || CGRectGetWidth(glass.bounds)<100 || CGRectGetHeight(glass.bounds)<20) {
         [snow removeFromSuperlayer];
@@ -138,7 +138,7 @@ static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     for (NSUInteger i=0;i<segments;i++) {
         CGFloat x=right-(right-left)*(i+1)/segments;
         CGFloat mid=right-(right-left)*(i+0.5)/segments;
-        [p addQuadCurveToPoint:CGPointMake(x,4+(i%3)) controlPoint:CGPointMake(mid,8+(i%4)*1.2)];
+        [p addQuadCurveToPoint:CGPointMake(x,3+(i%3)) controlPoint:CGPointMake(mid,6+(i%4)*1.5)];
     }
     [p closePath]; snow.path=p.CGPath;
     [glass.layer addSublayer:snow];
@@ -1529,8 +1529,8 @@ static void LEMShowPetals(UIWindow *window) {
     CGFloat w=CGRectGetWidth(overlay.bounds), h=CGRectGetHeight(overlay.bounds);
     if (w<100 || h<100) {LEMRemovePetals(); return;}
     for (NSUInteger i=0;i<count;i++) {
-        NSInteger particleStyle=style==7?(i%10<6?3:i%10==6?6:i%10==7?5:i%10==8?7:8):(style==3?(i%3==0?1:0):(style>=4?style-1:style));
-        CGFloat size=(style==7 && particleStyle==3)?(7+(i%5)*2):(11+(i%5)*2.5);
+        NSInteger particleStyle=style==7?(i%12<9?3:i%12==9?5:i%12==10?7:8):(style==3?(i%3==0?1:0):(style>=4?style-1:style));
+        CGFloat size=(style==7 && particleStyle==3)?(5+(i%5)*2.1):(11+(i%5)*2.5);
         UIImageView *petal=[[UIImageView alloc] initWithImage:LEMSakuraParticle(particleStyle)];
         petal.frame=CGRectMake(0,-40,size,size);
         petal.alpha=0.66+(i%4)*0.07;
@@ -1552,6 +1552,189 @@ static void LEMShowPetals(UIWindow *window) {
         [petal.layer addAnimation:group forKey:@"lem.sakura.fall"];
     }
 }
+// Christmas Deluxe: bounded, reversible decorations on recognized UI surfaces.
+// Artwork is local and non-interactive; the original avatar / story pixels remain intact.
+static NSMapTable<UIView *, CALayer *> *gLEMChristmasFrames;
+static UIView *gLEMChristmasMoon;
+static BOOL gLEMChristmasProfileVisible;
+static UIImage *LEMChristmasMoonArt(void) {
+    static UIImage *art; static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(100,76)];
+        art=[r imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+            CGContextRef cg=ctx.CGContext;
+            CGContextSaveGState(cg);
+            CGContextSetShadowWithColor(cg,CGSizeZero,9,[UIColor colorWithRed:1 green:0.67 blue:0.22 alpha:0.85].CGColor);
+            [[UIColor colorWithRed:1 green:0.88 blue:0.60 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(27,3,46,46)] fill];
+            CGContextRestoreGState(cg);
+            [[UIColor colorWithRed:0.82 green:0.57 blue:0.28 alpha:0.16] setFill];
+            for (NSUInteger i=0;i<7;i++) {
+                CGFloat x=37+(i*13)%24,y=12+(i*17)%25;
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,4+i%4,3+i%4)] fill];
+            }
+            for (NSUInteger i=0;i<8;i++) {
+                CGFloat x=4+i*13, h=13+(i*7)%17;
+                UIBezierPath *tree=[UIBezierPath bezierPath];
+                [tree moveToPoint:CGPointMake(x,70-h)];
+                [tree addLineToPoint:CGPointMake(x-7,70)];
+                [tree addLineToPoint:CGPointMake(x+7,70)]; [tree closePath];
+                [[UIColor colorWithRed:0.13 green:0.28 blue:0.20 alpha:0.98] setFill]; [tree fill];
+                [[UIColor colorWithRed:0.94 green:0.91 blue:0.83 alpha:0.9] setFill];
+                UIBezierPath *cap=[UIBezierPath bezierPath];
+                [cap moveToPoint:CGPointMake(x,70-h)]; [cap addLineToPoint:CGPointMake(x-3,70-h+7)];
+                [cap addLineToPoint:CGPointMake(x+3,70-h+7)]; [cap closePath]; [cap fill];
+            }
+            [[UIColor colorWithRed:0.98 green:0.93 blue:0.86 alpha:1] setFill];
+            UIBezierPath *hill=[UIBezierPath bezierPath]; [hill moveToPoint:CGPointMake(0,71)];
+            [hill addQuadCurveToPoint:CGPointMake(100,69) controlPoint:CGPointMake(48,59)];
+            [hill addLineToPoint:CGPointMake(100,76)]; [hill addLineToPoint:CGPointMake(0,76)]; [hill closePath]; [hill fill];
+        }];
+    }); return art;
+}
+static void LEMChristmasClearFrames(void) {
+    for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects)
+        [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
+    [gLEMChristmasFrames removeAllObjects];
+    [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil;
+    gLEMChristmasProfileVisible=NO;
+}
+static void LEMChristmasFrame(UIView *v, BOOL avatar) {
+    CALayer *old=[gLEMChristmasFrames objectForKey:v];
+    CGRect bounds=v.bounds;
+    if (old && CGRectEqualToRect(old.frame,bounds) && [[old valueForKey:@"lemAvatar"] boolValue]==avatar) return;
+    [old removeFromSuperlayer];
+    CALayer *dec=[CALayer layer]; dec.frame=bounds; dec.zPosition=10;
+    [dec setValue:@(avatar) forKey:@"lemAvatar"];
+    CGFloat w=CGRectGetWidth(bounds),h=CGRectGetHeight(bounds);
+    CAShapeLayer *ring=[CAShapeLayer layer]; ring.frame=dec.bounds;
+    CGFloat radius=avatar?MIN(w,h)/2:MAX(8,MIN(15,v.layer.cornerRadius));
+    UIBezierPath *outline=avatar?[UIBezierPath bezierPathWithOvalInRect:CGRectInset(dec.bounds,1.5,1.5)]:
+        [UIBezierPath bezierPathWithRoundedRect:CGRectInset(dec.bounds,1.2,1.2) cornerRadius:radius];
+    ring.path=outline.CGPath; ring.fillColor=UIColor.clearColor.CGColor;
+    ring.strokeColor=LEMChristmasGold().CGColor; ring.lineWidth=avatar?2.4:1.6;
+    ring.shadowColor=LEMChristmasGold().CGColor; ring.shadowOpacity=0.8; ring.shadowRadius=3; ring.shadowOffset=CGSizeZero;
+    [dec addSublayer:ring];
+    if (avatar) {
+        CALayer *hat=[CALayer layer]; hat.contents=(__bridge id)LEMChristmasHat().CGImage;
+        CGFloat size=MIN(47,w*0.39); hat.frame=CGRectMake(w*0.12,2,size,size*0.75);
+        hat.contentsGravity=kCAGravityResizeAspect; [dec addSublayer:hat];
+    } else {
+        CAShapeLayer *snow=[CAShapeLayer layer]; snow.frame=dec.bounds;
+        UIBezierPath *p=[UIBezierPath bezierPath]; [p moveToPoint:CGPointMake(radius,1)];
+        [p addLineToPoint:CGPointMake(w-radius,1)];
+        [p addQuadCurveToPoint:CGPointMake(w-3,9) controlPoint:CGPointMake(w-2,1)];
+        NSUInteger n=MAX(4,(NSUInteger)(w/13));
+        for (NSUInteger i=0;i<n;i++) {
+            CGFloat end=(w-3)-(w-6)*(i+1)/n, mid=(w-3)-(w-6)*(i+0.5)/n;
+            [p addQuadCurveToPoint:CGPointMake(end,5+(i%3)*1.7) controlPoint:CGPointMake(mid,10+(i%4)*1.7)];
+        }
+        [p addQuadCurveToPoint:CGPointMake(radius,1) controlPoint:CGPointMake(3,1)];
+        [p closePath]; snow.path=p.CGPath; snow.fillColor=[UIColor colorWithRed:1 green:0.98 blue:0.95 alpha:0.96].CGColor;
+        [dec addSublayer:snow];
+    }
+    [v.layer addSublayer:dec];
+    [gLEMChristmasFrames setObject:dec forKey:v];
+}
+static BOOL LEMChristmasStoryAncestor(UIView *v) {
+    for (UIView *p=v;p && p!=v.window;p=p.superview) {
+        NSString *name=NSStringFromClass(p.class).lowercaseString;
+        NSString *ident=p.accessibilityIdentifier.lowercaseString ?: @"";
+        if ([name containsString:@"story"] || [name containsString:@"snacks"] ||
+            [ident containsString:@"story"] || [ident containsString:@"snacks"]) return YES;
+    }
+    return NO;
+}
+static void LEMChristmasDeluxeScan(UIWindow *window) {
+    if (!window || !LEMChristmasTheme() || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
+        window.rootViewController.presentedViewController) { LEMChristmasClearFrames(); return; }
+    if (!gLEMChristmasFrames) gLEMChristmasFrames=[NSMapTable weakToStrongObjectsMapTable];
+    CGFloat width=CGRectGetWidth(window.bounds),height=CGRectGetHeight(window.bounds);
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
+    NSMutableArray<UIView *> *stories=[NSMutableArray array];
+    NSMutableArray<UIView *> *avatars=[NSMutableArray array];
+    BOOL profileMarker=NO,profileOwnMarker=NO;
+    for (NSUInteger i=0;i<queue.count && i<1800;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.05 || v==gLEMPetalOverlay || v==gLEMChristmasMoon ||
+            [v.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
+        NSString *cn=NSStringFromClass(v.class);
+        if ([cn hasPrefix:@"FBPLEM"] || [cn hasPrefix:@"FBPSettings"]) continue;
+        CGRect r=[v convertRect:v.bounds toView:window];
+        if (CGRectIsEmpty(r) || !CGRectIntersectsRect(window.bounds,r)) continue;
+        [queue addObjectsFromArray:v.subviews];
+        NSMutableArray *labels=[NSMutableArray array];
+        if (v.accessibilityLabel.length) [labels addObject:v.accessibilityLabel];
+        if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) [labels addObject:((UILabel *)v).text];
+        NSArray *elements=v.accessibilityElements;
+        if ([elements isKindOfClass:NSArray.class]) for (NSUInteger j=0;j<MIN(elements.count,(NSUInteger)40);j++) {
+            id e=elements[j]; if ([e respondsToSelector:@selector(accessibilityLabel)] && [e accessibilityLabel]) [labels addObject:[e accessibilityLabel]];
+        }
+        for (id value in labels) {
+            NSString *label=LEMNormalizedName(value);
+            if ([label containsString:@"người theo dõi"] || [label containsString:@"followers"] ||
+                [label isEqualToString:@"thông tin cá nhân"] || [label isEqualToString:@"personal details"]) profileMarker=YES;
+            if ([label isEqualToString:@"bảng điều khiển"] || [label isEqualToString:@"professional dashboard"] ||
+                [label isEqualToString:@"đang nghĩ về..."] || [label isEqualToString:@"thinking about..."]) profileOwnMarker=YES;
+        }
+        if (r.size.width>=width*0.20 && r.size.width<=width*0.42 &&
+            r.size.height>=r.size.width*1.4 && r.size.height<=height*0.43 &&
+            v.layer.cornerRadius>=5 && LEMChristmasStoryAncestor(v)) {
+            [stories addObject:v];
+        }
+        if (r.size.width>=width*0.27 && r.size.width<=width*0.53 &&
+            fabs(r.size.width-r.size.height)<6 &&
+            fabs(CGRectGetMidX(r)-width/2)<width*0.13 && CGRectGetMinY(r)>window.safeAreaInsets.top &&
+            CGRectGetMaxY(r)<height*0.48 && v.layer.cornerRadius>=r.size.width*0.38 &&
+            ([v isKindOfClass:UIImageView.class] || [cn.lowercaseString containsString:@"image"] ||
+             [cn.lowercaseString containsString:@"avatar"])) [avatars addObject:v];
+    }
+    gLEMChristmasProfileVisible=profileMarker && profileOwnMarker && avatars.count>0;
+    NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<NSValue *> *rects=[NSMutableArray array];
+    if (!gLEMChristmasProfileVisible && LEMBrandGeometry(gLEMBrandView,window)) {
+        for (UIView *v in stories) {
+            CGRect r=[v convertRect:v.bounds toView:window]; BOOL overlap=NO;
+            for (NSValue *value in rects) {
+                CGRect inter=CGRectIntersection(value.CGRectValue,r);
+                if (!CGRectIsNull(inter) && inter.size.width*inter.size.height>r.size.width*r.size.height*0.65) { overlap=YES; break; }
+            }
+            if (overlap) continue;
+            LEMChristmasFrame(v,NO); [seen addObject:v]; [rects addObject:[NSValue valueWithCGRect:r]];
+            if (rects.count>=5) break;
+        }
+    }
+    if (gLEMChristmasProfileVisible) {
+        UIView *best=nil; CGFloat largest=0;
+        for (UIView *v in avatars) {
+            CGFloat area=v.bounds.size.width*v.bounds.size.height;
+            if (area>largest) {largest=area;best=v;}
+        }
+        if (best) {LEMChristmasFrame(best,YES); [seen addObject:best];}
+    }
+    for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects) if (![seen containsObject:v]) {
+        [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer]; [gLEMChristmasFrames removeObjectForKey:v];
+    }
+    // Moon fits only inside the blank space between the feed logo and action buttons.
+    UIView *logo=gLEMBrandView;
+    if (!gLEMChristmasProfileVisible && LEMBrandGeometry(logo,window)) {
+        CGRect r=[logo convertRect:logo.bounds toView:window];
+        CGFloat left=CGRectGetMaxX(r)+6, right=width*0.77, available=right-left;
+        if (available>=48) {
+            CGFloat w=MIN(75,available),h=w*0.76;
+            CGRect frame=CGRectMake(left+(available-w)/2,CGRectGetMidY(r)-h/2,w,h);
+            if (!gLEMChristmasMoon || gLEMChristmasMoon.superview!=window) {
+                [gLEMChristmasMoon removeFromSuperview];
+                UIImageView *moon=[[UIImageView alloc] initWithImage:LEMChristmasMoonArt()];
+                moon.userInteractionEnabled=NO; moon.accessibilityElementsHidden=YES;
+                moon.accessibilityIdentifier=@"lem-christmas-moon"; moon.contentMode=UIViewContentModeScaleAspectFit;
+                [window addSubview:moon]; gLEMChristmasMoon=moon;
+            }
+            gLEMChristmasMoon.frame=frame;
+        } else { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
+    } else { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
+}
+
 static void LEMRefreshSakuraEffects(UIWindow *window) {
     BOOL enabled=window && FBPEnabled(@"lemStudioSakura") &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
@@ -1560,8 +1743,10 @@ static void LEMRefreshSakuraEffects(UIWindow *window) {
             LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
     }
     gLEMSakuraWindow=window;
-    static CFAbsoluteTime lastScan=0;
+    static CFAbsoluteTime lastScan=0, lastDeluxe=0;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (!enabled || !LEMChristmasTheme()) LEMChristmasClearFrames();
+    else if (now-lastDeluxe>=0.7) {lastDeluxe=now; LEMChristmasDeluxeScan(window);}
     if (enabled && FBPEnabled(@"lemSakuraAccent") && now-lastScan>=0.9) {
         lastScan=now;
         LEMAccentScan(window,LEMStudioColor());
@@ -1594,7 +1779,7 @@ static void LEMRefreshSakuraEffects(UIWindow *window) {
                 }
                 feedLogo=logo;
             }
-            petals=LEMBrandGeometry(logo,window);
+            petals=LEMBrandGeometry(logo,window) || (LEMChristmasTheme() && gLEMChristmasProfileVisible);
         }
     }
     if (petals) LEMShowPetals(window); else LEMRemovePetals();
