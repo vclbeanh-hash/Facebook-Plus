@@ -1207,6 +1207,9 @@ class FacebookPlus:
         if build_trollfools and not labels:
             labels.append("rootless")
 
+        # Generate original LEM icon assets before Theos packages resources.
+        subprocess.run([sys.executable, str(self.paths.root / "scripts" / "lem_icons.py"),
+                        str(self.paths.logo_dir)], check=True)
         builder = TweakBuilder(self.paths, self.control, debug)
         builder.build(labels)
         if build_trollfools:
