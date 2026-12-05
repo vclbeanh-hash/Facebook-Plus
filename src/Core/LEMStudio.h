@@ -14,10 +14,10 @@ static inline UIColor *LEMStudioColor(void) {
     return [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
 }
 static inline BOOL LEMStudioThemeEnabled(void) {
-    return FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioPink");
+    return FBPEnabled(@"lemStudioSakura") || FBPEnabled(@"lemStudioPink");
 }
 static inline BOOL LEMStudioMotionAllowed(void) {
-    return FBPEnabled(@"lemStudioEnabled") && !UIAccessibilityIsReduceMotionEnabled() &&
+    return !UIAccessibilityIsReduceMotionEnabled() &&
         !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled) &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
