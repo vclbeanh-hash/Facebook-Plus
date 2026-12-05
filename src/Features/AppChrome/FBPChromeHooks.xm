@@ -367,7 +367,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         if (accessory) accessory.hidden = YES;
         return;
     }
-    NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
+    NSString *originalName = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    NSString *target = LEMNormalizedName(originalName);
     if (!target.length) { if (accessory) accessory.hidden = YES; return; }
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -427,16 +428,18 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     BOOL labeled = selected < 3 || selected == 5;
-    CGFloat width = size + (labeled ? 29.0 : 0.0);
+    CGFloat width = size + (labeled ? 39.0 : 0.0);
+    CGFloat gap = MAX(0.0, MIN(32.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
+    CGFloat vertical = MAX(-12.0, MIN(12.0, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
     // Some AX containers span the whole heading. Estimate text width only
     // for centered, broad containers; never draw beyond the screen.
     CGFloat right = CGRectGetMaxX(best);
     if (best.size.width > CGRectGetWidth(root.bounds)*0.72) {
         CGFloat fontSize = MIN(27.0,MAX(22.0,best.size.height*0.72));
-        CGFloat measured = [target sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:fontSize]}].width;
+        CGFloat measured = [originalName sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:fontSize]}].width;
         right = CGRectGetMidX(best)+measured/2;
     }
-    CGRect frame = CGRectMake(right+5.0, CGRectGetMidY(best)-(size+4.0)/2.0, width, size+4.0);
+    CGRect frame = CGRectMake(right+gap, CGRectGetMidY(best)-(size+4.0)/2.0+vertical, width, size+4.0);
     if (!CGRectContainsRect(root.bounds, frame)) {
         if (accessory) accessory.hidden = YES;
         return;
@@ -452,7 +455,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         [accessory addSubview:image];
         UILabel *caption = [[UILabel alloc] init];
         caption.tag = 2;
-        caption.text = @"LEM";
+        caption.text = @"Demo";
         caption.font = [UIFont systemFontOfSize:9 weight:UIFontWeightBold];
         caption.textColor = UIColor.secondaryLabelColor;
         [accessory addSubview:caption];
@@ -478,7 +481,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     image.layer.shadowRadius = 5;
     image.layer.shadowOffset = CGSizeZero;
     UILabel *caption = (UILabel *)[accessory viewWithTag:2];
-    caption.frame = CGRectMake(size+3,0,26,size+4);
+    caption.text = @"Demo";
+    caption.frame = CGRectMake(size+3,0,36,size+4);
     caption.hidden = index >= 3 && index != 5;
     if (!CGRectEqualToRect(accessory.frame, frame)) accessory.frame = frame;
     accessory.hidden = NO;
