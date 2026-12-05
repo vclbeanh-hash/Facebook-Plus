@@ -89,6 +89,17 @@ static UIVisualEffect *LEMTabEffect(BOOL pure) {
     return [UIBlurEffect effectWithStyle:pure ? UIBlurEffectStyleSystemUltraThinMaterial : UIBlurEffectStyleSystemThinMaterial];
 }
 static char kLEMEffectStyle;
+// Own glass layers only: this never changes Facebook's tap targets.
+static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
+    if (!glass) return;
+    BOOL festive=LEMChristmasTheme();
+    glass.layer.borderWidth=festive ? 0.8 : 0;
+    glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.58].CGColor : NULL;
+    if (festive && nativeTab) {
+        glass.layer.cornerRadius=CGRectGetHeight(glass.bounds)/2;
+        glass.layer.cornerCurve=kCACornerCurveContinuous;
+    }
+}
 static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     if (!bar || !NSThread.isMainThread) return;
     UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kLEMGlassView);
@@ -138,6 +149,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
+    LEMChristmasGlass(glass,nativeTab);
 }
 static void LEMApplyGlass(UIView *bar) {
     LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
@@ -302,6 +314,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
+    LEMChristmasGlass(glass,YES);
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -1123,6 +1136,32 @@ static void LEMRestoreWordmark(void) {
     [gLEMBrandLabel removeFromSuperview];
     gLEMBrandLabel=nil; gLEMBrandView=nil;
 }
+// Static multicolour fairy lights, clipped to the local wordmark's lower edge.
+// No flashing, no hit testing, no change to the user's stored logo string.
+static char kLEMChristmasGarland;
+static void LEMUpdateChristmasGarland(UILabel *label) {
+    CALayer *garland=objc_getAssociatedObject(label,&kLEMChristmasGarland);
+    if (!LEMChristmasTheme() || label.bounds.size.width<45 || label.bounds.size.height<24) {
+        [garland removeFromSuperlayer];
+        objc_setAssociatedObject(label,&kLEMChristmasGarland,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    CGRect frame=CGRectMake(2,label.bounds.size.height-4,MAX(0,label.bounds.size.width-4),4);
+    if (garland && CGRectEqualToRect(garland.frame,frame)) return;
+    [garland removeFromSuperlayer];
+    garland=[CALayer layer]; garland.frame=frame; garland.masksToBounds=YES;
+    [label.layer addSublayer:garland];
+    objc_setAssociatedObject(label,&kLEMChristmasGarland,garland,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray<UIColor *> *colors=@[LEMChristmasRed(),LEMChristmasGold(),LEMChristmasGreen()];
+    CGFloat width=frame.size.width;
+    NSUInteger count=MAX(4,MIN(10,(NSUInteger)(width/12)));
+    for (NSUInteger i=0;i<count;i++) {
+        CALayer *bulb=[CALayer layer];
+        bulb.frame=CGRectMake(width*(i+0.5)/count-1.5,0.5,3,3);
+        bulb.cornerRadius=1.5; bulb.backgroundColor=colors[i%colors.count].CGColor;
+        [garland addSublayer:bulb];
+    }
+}
 static void LEMStudioBrand(UIView *logo) {
     if (!FBPEnabled(@"lemStudioBranding") ||
         !LEMBrandGeometry(logo,logo.window)) {
@@ -1152,8 +1191,10 @@ static void LEMStudioBrand(UIView *logo) {
     CGRect frame=[logo convertRect:logo.bounds toView:host];
     if (!CGRectEqualToRect(label.frame,frame)) label.frame=frame;
     label.font=[UIFont systemFontOfSize:MIN(36,frame.size.height*0.82) weight:UIFontWeightHeavy];
-    if (![label.text isEqualToString:name]) label.text=name;
+    NSString *displayName=LEMThemeBrand(name);
+    if (![label.text isEqualToString:displayName]) label.text=displayName;
     label.textColor=LEMStudioThemeEnabled()?LEMStudioColor():UIColor.labelColor;
+    LEMUpdateChristmasGarland(label);
     if (logo.layer.opacity!=0) logo.layer.opacity=0;
 }
 static void LEMRefreshWordmark(UIWindow *window) {
@@ -1292,6 +1333,19 @@ static BOOL LEMAccentStoryRing(UIView *v) {
     }
     return NO;
 }
+static UIColor *LEMChristmasActionColor(UIView *v, UIColor *fallback) {
+    if (!LEMChristmasTheme()) return fallback;
+    NSString *label=LEMNormalizedName(v.accessibilityLabel);
+    if (!label.length && [v isKindOfClass:UIButton.class]) label=LEMNormalizedName(((UIButton *)v).currentTitle);
+    if (!label.length && [v isKindOfClass:UILabel.class]) label=LEMNormalizedName(((UILabel *)v).text);
+    NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
+    if ([@[@"thích",@"bỏ thích",@"like",@"unlike"] containsObject:label] ||
+        [ident containsString:@"like_button"] || [ident containsString:@"like-button"]) return LEMChristmasRed();
+    if ([@[@"thêm bạn bè",@"thêm bạn",@"add friend",@"add friends",@"tạo tin",@"create story",@"create a story"] containsObject:label] ||
+        [ident containsString:@"add_friend"] || [ident containsString:@"add-friend"] ||
+        [ident containsString:@"create_story"] || [ident containsString:@"create-story"]) return LEMChristmasGreen();
+    return fallback;
+}
 static void LEMAccentScan(UIWindow *window, UIColor *accent) {
     if (!gLEMSakuraPaint) gLEMSakuraPaint=[NSMapTable weakToStrongObjectsMapTable];
     NSHashTable<UIView *> *seen=[NSHashTable weakObjectsHashTable];
@@ -1311,21 +1365,22 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
         if (action && (control || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
             rect.size.height<=96 && rect.size.width<=CGRectGetWidth(window.bounds)*0.95) {
             [seen addObject:v];
-            LEMAccentApply(v,@"tint",accent);
-            LEMAccentApply(v,@"bg",accent);
-            if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",accent);
-            if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",accent);
+            UIColor *actionColor=LEMChristmasActionColor(v,accent);
+            LEMAccentApply(v,@"tint",actionColor);
+            LEMAccentApply(v,@"bg",actionColor);
+            if ([v isKindOfClass:UILabel.class]) LEMAccentApply(v,@"text",actionColor);
+            if ([v isKindOfClass:UIButton.class]) LEMAccentApply(v,@"title",actionColor);
             // Only template icons / text immediately inside a known button.
             for (UIView *child in v.subviews) {
                 if ([child isKindOfClass:UILabel.class]) {
-                    [seen addObject:child]; LEMAccentApply(child,@"text",accent);
+                    [seen addObject:child]; LEMAccentApply(child,@"text",actionColor);
                 } else if ([child isKindOfClass:UIImageView.class] &&
                     ((UIImageView *)child).image.renderingMode==UIImageRenderingModeAlwaysTemplate) {
-                    [seen addObject:child]; LEMAccentApply(child,@"tint",accent);
+                    [seen addObject:child]; LEMAccentApply(child,@"tint",actionColor);
                 }
             }
         }
-        if (ring) { [seen addObject:v]; LEMAccentApply(v,@"border",accent); }
+        if (ring) { [seen addObject:v]; LEMAccentApply(v,@"border",LEMChristmasTheme()?LEMChristmasGold():accent); }
     }
     for (UIView *v in gLEMSakuraPaint.keyEnumerator.allObjects) {
         if (![seen containsObject:v]) LEMAccentRestore(v,[gLEMSakuraPaint objectForKey:v]);
@@ -1374,9 +1429,21 @@ static UIImage *LEMSakuraParticle(NSInteger style) {
             [p closePath]; [[UIColor colorWithRed:1 green:0.75 blue:0.86 alpha:1] setFill]; [p fill];
         }];
         UIImage *heart=LEMRenderEmoji(@"🩷");
-        images=@[flower,petal,heart ?: flower,LEMRenderEmoji(@"❄️") ?: flower,LEMRenderEmoji(@"🍁") ?: flower,LEMRenderEmoji(@"⭐") ?: flower,LEMRenderEmoji(@"🎄") ?: flower,LEMRenderEmoji(@"🎁") ?: flower];
+        UIImage *snow=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+            CGContextRef cg=ctx.CGContext;
+            CGContextTranslateCTM(cg,16,16);
+            [[UIColor colorWithWhite:0.98 alpha:0.95] setStroke];
+            for (NSUInteger i=0;i<6;i++) {
+                CGContextSaveGState(cg); CGContextRotateCTM(cg,(CGFloat)i*6.283185307/6);
+                UIBezierPath *arm=[UIBezierPath bezierPath]; arm.lineWidth=1.5; arm.lineCapStyle=kCGLineCapRound;
+                [arm moveToPoint:CGPointZero]; [arm addLineToPoint:CGPointMake(0,-13)];
+                [arm moveToPoint:CGPointMake(-4,-8)]; [arm addLineToPoint:CGPointMake(0,-10)]; [arm addLineToPoint:CGPointMake(4,-8)];
+                [arm stroke]; CGContextRestoreGState(cg);
+            }
+        }];
+        images=@[flower,petal,heart ?: flower,snow,LEMRenderEmoji(@"🍁") ?: flower,LEMRenderEmoji(@"⭐") ?: flower,LEMRenderEmoji(@"🎄") ?: flower,LEMRenderEmoji(@"🎁") ?: flower,LEMRenderEmoji(@"🎀") ?: flower];
     });
-    return images[MAX(0,MIN(7,style))];
+    return images[MAX(0,MIN(8,style))];
 }
 static NSString *gLEMPetalSignature;
 static void LEMRemovePetals(void) {
@@ -1397,8 +1464,8 @@ static void LEMShowPetals(UIWindow *window) {
     CGFloat w=CGRectGetWidth(overlay.bounds), h=CGRectGetHeight(overlay.bounds);
     if (w<100 || h<100) {LEMRemovePetals(); return;}
     for (NSUInteger i=0;i<count;i++) {
-        NSInteger particleStyle=style==7?(i%6<3?3:i%6==3?6:i%6==4?5:7):(style==3?(i%3==0?1:0):(style>=4?style-1:style));
-        CGFloat size=11+(i%5)*2.5;
+        NSInteger particleStyle=style==7?(i%10<6?3:i%10==6?6:i%10==7?5:i%10==8?7:8):(style==3?(i%3==0?1:0):(style>=4?style-1:style));
+        CGFloat size=(style==7 && particleStyle==3)?(7+(i%5)*2):(11+(i%5)*2.5);
         UIImageView *petal=[[UIImageView alloc] initWithImage:LEMSakuraParticle(particleStyle)];
         petal.frame=CGRectMake(0,-40,size,size);
         petal.alpha=0.66+(i%4)*0.07;
