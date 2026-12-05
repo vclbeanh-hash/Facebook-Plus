@@ -4,15 +4,40 @@
 #import "FBPPrefs.h"
 #import "LEMCustomBadge.h"
 
-static inline UIColor *LEMStudioColor(void) {
-    NSString *hex = [FBPPrefs.shared stringForKey:@"lemStudioColor"] ?: @"#FF79B0";
-    if ([hex hasPrefix:@"#"]) hex = [hex substringFromIndex:1];
-    unsigned int rgb = 0xFF79B0;
-    NSScanner *scanner = [NSScanner scannerWithString:hex];
-    unsigned int parsed = 0;
-    if (hex.length == 6 && [scanner scanHexInt:&parsed] && scanner.isAtEnd) rgb = parsed;
+// One palette for the settings panel, OLED surface hooks and glass chrome.
+static inline NSString *LEMThemeHex(NSString *value) {
+    NSString *raw=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([raw hasPrefix:@"#"]) raw=[raw substringFromIndex:1];
+    if (raw.length!=6 || [raw rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet]].location!=NSNotFound) return nil;
+    return [@"#" stringByAppendingString:raw.uppercaseString];
+}
+static inline UIColor *LEMThemeColor(NSString *hex, unsigned int fallback) {
+    NSString *valid=LEMThemeHex(hex);
+    unsigned int rgb=fallback;
+    if (valid) [[NSScanner scannerWithString:[valid substringFromIndex:1]] scanHexInt:&rgb];
     return [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
 }
+static inline BOOL LEMThemeDarkHex(NSString *hex) {
+    if (!LEMThemeHex(hex)) return NO;
+    CGFloat r=0,g=0,b=0,a=0;
+    [LEMThemeColor(hex,0) getRed:&r green:&g blue:&b alpha:&a];
+    return MAX(r,MAX(g,b))<=0.38;
+}
+static inline UIColor *LEMStudioColor(void) {
+    return LEMThemeColor([FBPPrefs.shared stringForKey:@"lemStudioColor"],0xFF79B0);
+}
+static inline UIColor *LEMThemeSurface(NSInteger level) {
+    NSString *base=[FBPPrefs.shared stringForKey:@"lemThemeBase"];
+    NSString *card=[FBPPrefs.shared stringForKey:@"lemThemeCard"];
+    UIColor *b=LEMThemeColor(LEMThemeDarkHex(base)?base:nil,0x160E18);
+    UIColor *c=LEMThemeColor(LEMThemeDarkHex(card)?card:nil,0x251925);
+    if (level<=0) return b;
+    if (level==1) return c;
+    CGFloat r=0,g=0,blue=0,a=0;
+    [c getRed:&r green:&g blue:&blue alpha:&a];
+    return [UIColor colorWithRed:MIN(0.42,r+0.055) green:MIN(0.42,g+0.032) blue:MIN(0.42,blue+0.039) alpha:1];
+}
+static inline BOOL LEMThemeEnabled(void) { return FBPEnabled(@"lemStudioSakura"); }
 static inline BOOL LEMStudioThemeEnabled(void) {
     return FBPEnabled(@"lemStudioSakura") || FBPEnabled(@"lemStudioPink");
 }
