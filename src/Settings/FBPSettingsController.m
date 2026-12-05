@@ -1288,7 +1288,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.cardField=[self field:@"Màu bài viết & menu · HEX" key:@"lemThemeCard" fallback:@"#251925"];
     self.hexField=[self field:@"Màu nhấn · HEX" key:@"lemStudioColor" fallback:@"#F58AB3"];
     [self.stack addArrangedSubview:[self studioButton:@"Lưu / tải bộ màu cá nhân" action:@selector(themeLibrary:)]];
-    self.christmasNote=[self label:@"🎄 Christmas Night: đỏ rượu vang, mũ Noel, dây đèn phân cách bài viết, tuyết đọng trên kính và quà rơi. Dây đèn dùng đường phân cách sẵn có, áp dụng tại bảng tin và trang cá nhân tương thích."];
+    self.christmasNote=[self label:@"🎄 Christmas Premium: tuyết đọng nổi trên logo, nút header, Story và kính; xe tuần lộc ánh vàng, dây đèn phân cách. Trang trí chỉ hiển thị ở lớp tương thích."];
     self.christmasNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:self.christmasNote];
     UILabel *note=[self label:@"Chủ đề dùng bảng màu tối để chữ dễ đọc. Chọn preset hoặc nhập màu HEX riêng. Chữ và hình ảnh gốc được giữ nguyên."];
     note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
