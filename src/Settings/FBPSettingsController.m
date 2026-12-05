@@ -1189,7 +1189,21 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self addSwitch:@"Sakura Night • thay nền OLED" key:@"lemStudioSakura"];
     [self addSwitch:@"Màu nhấn Sakura (Beta)" key:@"lemSakuraAccent"];
     [self addSwitch:@"Cánh hoa rơi trên bảng tin" key:@"lemSakuraPetals"];
-    UILabel *petalNote=[self label:@"Hoa rơi nhẹ, tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Nút và vòng Story tương thích dùng màu HEX đã chọn."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
+    [self.stack addArrangedSubview:[self label:@"Kiểu hoa rơi"]];
+    UISegmentedControl *flowerStyle=[[UISegmentedControl alloc] initWithItems:@[@"Hoa 🌸",@"Cánh",@"Tim 🩷",@"Hỗn hợp"]];
+    flowerStyle.accessibilityIdentifier=@"lemSakuraFlowerStyle";
+    flowerStyle.selectedSegmentIndex=MAX(0,MIN(3,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
+    flowerStyle.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
+    [flowerStyle addTarget:self action:@selector(sakuraOption:) forControlEvents:UIControlEventValueChanged];
+    [self.stack addArrangedSubview:flowerStyle];
+    [self.stack addArrangedSubview:[self label:@"Mật độ hoa rơi"]];
+    UISegmentedControl *density=[[UISegmentedControl alloc] initWithItems:@[@"Ít · 12",@"Vừa · 20",@"Nhiều · 30"]];
+    density.accessibilityIdentifier=@"lemSakuraDensity";
+    density.selectedSegmentIndex=MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraDensity"]));
+    density.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
+    [density addTarget:self action:@selector(sakuraOption:) forControlEvents:UIControlEventValueChanged];
+    [self.stack addArrangedSubview:density];
+    UILabel *petalNote=[self label:@"Hoa năm cánh, cánh rời hoặc tim. Tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Hiệu ứng chỉ chạy trên bảng tin khi nhận diện được logo tùy chỉnh."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
     [self addSwitch:@"Pink Glass" key:@"lemStudioPink"];
     [self addSwitch:@"Bật kính lỏng" key:@"lemGlassEnabled"];
     self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
@@ -1226,6 +1240,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self refresh];
 }
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self.view endEditing:YES]; [self.previewTimer invalidate]; self.previewTimer=nil; }
+- (void)sakuraOption:(UISegmentedControl *)control {
+    [FBPPrefs.shared setDouble:control.selectedSegmentIndex forKey:control.accessibilityIdentifier];
+    [FBPPrefs.shared commit];
+}
 - (void)toggle:(UISwitch *)sw { [FBPPrefs.shared setBool:sw.on forKey:sw.accessibilityIdentifier]; [FBPPrefs.shared commit]; [self refresh]; }
 - (void)doneField:(UITextField *)f { [f resignFirstResponder]; }
 - (void)saveField:(UITextField *)f {
