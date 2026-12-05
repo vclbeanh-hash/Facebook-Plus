@@ -19,6 +19,22 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
 - (instancetype)init {
     if ((self = [super init])) {
         _defaults = [[NSUserDefaults alloc] initWithSuiteName:kSuiteName];
+        NSDictionary *saved=[_defaults persistentDomainForName:kSuiteName] ?: @{};
+        // Preserve effective settings from versions with the hidden master gate.
+        if (![saved[@"lemStudioIndependentV1"] boolValue]) {
+            BOOL oldOn=[saved[@"lemStudioEnabled"] boolValue];
+            BOOL oldSakura=oldOn && (saved[@"lemStudioSakura"] ? [saved[@"lemStudioSakura"] boolValue] : YES);
+            BOOL oldPink=oldOn && (saved[@"lemStudioPink"] ? [saved[@"lemStudioPink"] boolValue] : YES);
+            [_defaults setBool:oldSakura forKey:@"lemStudioSakura"];
+            [_defaults setBool:oldPink && !oldSakura forKey:@"lemStudioPink"];
+            [_defaults setBool:oldOn && (saved[@"lemStudioBranding"] ? [saved[@"lemStudioBranding"] boolValue] : YES) forKey:@"lemStudioBranding"];
+            if (!oldOn) {
+                [_defaults setDouble:0 forKey:@"lemStudioMotion"];
+                [_defaults setBool:NO forKey:@"lemStudioRotate"];
+            }
+            if (!oldSakura) [_defaults setBool:NO forKey:@"lemSakuraPetals"];
+            [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
+        }
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
@@ -99,17 +115,17 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemHideMarketplaceTab": @NO,
         @"lemHideFriendsTab"   : @NO,
         @"lemFaceIDLock"       : @NO,
-        @"lemStudioEnabled": @NO,
-        @"lemStudioPink": @YES,
-        @"lemStudioSakura": @YES,
+        @"lemStudioIndependentV1": @YES,
+        @"lemStudioPink": @NO,
+        @"lemStudioSakura": @NO,
         @"lemSakuraAccent": @YES,
         @"lemSakuraPetals": @NO,
         @"lemSakuraFlowerStyle": @0,
         @"lemSakuraDensity": @1,
         @"lemStudioColor": @"#FF79B0",
-        @"lemStudioBranding": @YES,
+        @"lemStudioBranding": @NO,
         @"lemStudioBrand": @"lembook",
-        @"lemStudioMotion": @1,
+        @"lemStudioMotion": @0,
         @"lemStudioSpeed": @1.0,
         @"lemStudioRotate": @NO,
         @"lemStudioSequence": @"🐰 🌸 🦋 💖",
@@ -168,6 +184,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
     [_defaults removePersistentDomainForName:kSuiteName];
     [_defaults registerDefaults:[self.class defaultValues]];
     [_defaults setBool:introduced forKey:FBPKeyIntroduced];
+    [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
     [self commit];
 }
 
