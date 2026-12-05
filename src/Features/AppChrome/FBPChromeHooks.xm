@@ -657,6 +657,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
+    NSMapTable *axOwners = [NSMapTable strongToWeakObjectsMapTable];
+    NSMutableSet<NSString *> *details = [NSMutableSet set];
+    NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0;
     NSUInteger cursor=0, used=0, inlineCount=0;
     NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
     while (cursor<queue.count && cursor<2300 && used<20) {
@@ -677,7 +680,16 @@ static void LEMApplyEverywhere(UIWindow *root) {
         }
         NSString *normalizedLabel = LEMNormalizedName(label);
         BOOL nameMatch = [normalizedLabel isEqualToString:target] || LEMStatusPrefix(normalizedLabel,target);
-        if (nameMatch) [matchedClasses addObject:cn];
+        if (nameMatch) {
+            [matchedClasses addObject:cn];
+            if ([cn containsString:@"RichText"] || [cn containsString:@"AccessibilityElementProxy"]) {
+                [details addObject:[NSString stringWithFormat:@"%@:%@/%.0fx%.0f/get=%d/set=%d",
+                    cn, [normalizedLabel isEqualToString:target] ? @"exact" : @"mixed",
+                    CGRectIsNull(rect) ? 0.0 : rect.size.width, CGRectIsNull(rect) ? 0.0 : rect.size.height,
+                    [element respondsToSelector:@selector(attributedText)],
+                    [element respondsToSelector:@selector(setAttributedText:)]]];
+            }
+        }
         if (v && LEMTextViewCompatible(v)) {
             NSAttributedString *attributed = LEMReadAttributed(v);
             NSString *text = LEMNormalizedName(attributed.string);
@@ -692,7 +704,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 }
             }
         }
-        if (!CGRectIsNull(rect) && [LEMNormalizedName(label) isEqualToString:target] &&
+        if (nameMatch && ![normalizedLabel isEqualToString:target]) mixedText++;
+        if (!CGRectIsNull(rect) && [normalizedLabel isEqualToString:target] &&
             rect.size.height>=11 && rect.size.height<=30 && rect.size.width>=30 &&
             CGRectGetMinY(rect)>root.safeAreaInsets.top+15 &&
             CGRectGetMaxY(rect)<CGRectGetHeight(root.bounds)-root.safeAreaInsets.bottom-45) {
@@ -703,12 +716,25 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 // Anchor to the actual label/container so a scroll moves it
                 // immediately with the name. For virtual AX-only elements use
                 // their view container, if available.
-                UIView *anchor = v;
-                if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
-                    id container = [element accessibilityContainer];
-                    if ([container isKindOfClass:UIView.class]) anchor=container;
+                // RichText AX elements may point to another virtual element,
+                // not directly to a UIView. Remember the emitting view.
+                UIView *anchor = v ?: [axOwners objectForKey:element];
+                id owner = element;
+                for (NSUInteger depth=0; !anchor && owner && depth<8; depth++) {
+                    if (![owner respondsToSelector:@selector(accessibilityContainer)]) break;
+                    id next = [owner accessibilityContainer];
+                    if (!next || next == owner) break;
+                    if ([next isKindOfClass:UIView.class]) { anchor=next; break; }
+                    anchor=[axOwners objectForKey:next];
+                    owner=next;
                 }
-                UIView *host=anchor.superview;
+                if (!anchor || anchor.window!=root) noAnchor++;
+                // Avoid painting over a mixed author/status line. Such a line
+                // requires an actual inline text attachment, not an overlay.
+                NSString *ownerText=LEMNormalizedName(anchor.accessibilityLabel);
+                BOOL mixedOwner=LEMStatusPrefix(ownerText,target);
+                UIView *host = mixedOwner ? nil : anchor;
+                if (mixedOwner) mixedText++;
                 // Find the closest ancestor with room for the badge, without
                 // escaping its scroll cell or attaching to the whole screen.
                 for (NSUInteger depth=0; host && depth<3; depth++) {
@@ -717,7 +743,10 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     if ([host isKindOfClass:UIScrollView.class] || host==root) { host=nil;break; }
                     host=host.superview;
                 }
-                if (host && host!=root && host.window==root &&
+                UIView *profile=objc_getAssociatedObject(root,&kLEMProfileAccessory);
+                BOOL overlapsProfile=profile && !profile.hidden && profile.superview &&
+                    CGRectIntersectsRect([profile convertRect:profile.bounds toView:root],frame);
+                if (host && host!=root && host.window==root && !overlapsProfile &&
                     CGRectContainsRect(host.bounds,[host convertRect:frame fromView:root])) {
                     UIImageView *badge;
                     if (used<pool.count) badge=(UIImageView *)pool[used];
@@ -736,14 +765,18 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     badge.hidden=NO;
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     used++;
-                }
+                } else { noSpace++; }
             }
         }
         if (v) {
             [queue addObjectsFromArray:v.subviews];
             NSArray *elements=v.accessibilityElements;
             if ([elements isKindOfClass:NSArray.class]) {
-                for (NSUInteger i=0;i<MIN(elements.count,(NSUInteger)80);i++) [queue addObject:elements[i]];
+                for (NSUInteger i=0;i<MIN(elements.count,(NSUInteger)80);i++) {
+                    id ax=elements[i];
+                    [axOwners setObject:v forKey:ax];
+                    [queue addObject:ax];
+                }
             }
         }
     }
@@ -756,6 +789,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
         FBPTraceEmit([NSString stringWithFormat:@"[LEM badges] nodes=%lu inline=%lu overlay=%lu classes=%@",
             (unsigned long)cursor,(unsigned long)inlineCount,(unsigned long)used,
             [[matchedClasses allObjects] componentsJoinedByString:@","]]);
+        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu details=%@",
+            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,
+            [[details allObjects] componentsJoinedByString:@";"]]);
     }
 }
 
