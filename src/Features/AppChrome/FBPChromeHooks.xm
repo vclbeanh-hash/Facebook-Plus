@@ -1181,7 +1181,10 @@ static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
         CGRectGetMaxY(r)<=window.safeAreaInsets.top+100 && CGRectGetMinX(r)>=0 &&
         CGRectGetMinX(r)<CGRectGetWidth(window.bounds)*0.40;
 }
+static UIView *gLEMChristmasMoon;
+static void LEMLayoutChristmasSleigh(UIView *logo);
 static void LEMRestoreWordmark(void) {
+    [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil;
     UIView *old=gLEMBrandView;
     if (old && old.layer.opacity==0) old.layer.opacity=gLEMBrandOriginalOpacity;
     [gLEMBrandLabel removeFromSuperview];
@@ -1268,6 +1271,7 @@ static void LEMStudioBrand(UIView *logo) {
     label.textColor=LEMStudioThemeEnabled()?LEMStudioColor():UIColor.labelColor;
     LEMUpdateChristmasGarland(label);
     if (logo.layer.opacity!=0) logo.layer.opacity=0;
+    LEMLayoutChristmasSleigh(logo);
 }
 static void LEMRefreshWordmark(UIWindow *window) {
     if (!NSThread.isMainThread) return;
@@ -1615,7 +1619,6 @@ static void LEMShowPetals(UIWindow *window) {
 // Christmas Deluxe: bounded, reversible decorations on recognized UI surfaces.
 // Artwork is local and non-interactive; the original avatar / story pixels remain intact.
 static NSMapTable<UIView *, CALayer *> *gLEMChristmasFrames;
-static UIView *gLEMChristmasMoon;
 static __weak UIView *gLEMChristmasEmptyCover;
 static CALayer *gLEMChristmasCoverArt;
 static char kLEMChristmasAvatarFlag;
@@ -1747,7 +1750,7 @@ static UIImage *LEMChristmasDividerArt(CGFloat width, CGFloat height) {
 static BOOL LEMChristmasDividerCandidate(UIView *v, UIWindow *window, CGRect r, BOOL confirmedPage) {
     if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UIImageView.class] ||
         [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIScrollView.class] || LEMIsNativeRichText(v)) return NO;
-    if (r.size.width<window.bounds.size.width*0.88 || r.size.height<2 || r.size.height>12 ||
+    if (r.size.width<window.bounds.size.width*0.88 || r.size.height<0.5 || r.size.height>12 ||
         CGRectGetMinY(r)<window.safeAreaInsets.top+38 || CGRectGetMaxY(r)>window.bounds.size.height-window.safeAreaInsets.bottom) return NO;
     NSString *cn=NSStringFromClass(v.class).lowercaseString;
     NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
@@ -1763,14 +1766,14 @@ static BOOL LEMChristmasDividerCandidate(UIView *v, UIWindow *window, CGRect r, 
     }
     if (!context) return NO;
     if (named) return YES;
-    if (v.subviews.count || v.layer.contents) return NO;
+    if (r.size.height<2 || v.subviews.count || v.layer.contents) return NO;
     UIColor *color=[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
     if (!color && v.layer.backgroundColor) color=[UIColor colorWithCGColor:v.layer.backgroundColor];
     CGFloat red=0,g=0,b=0,a=0;
     if (![color getRed:&red green:&g blue:&b alpha:&a] || a<0.12) return NO;
     // Old Noel green bands and the current dark theme's muted horizontal bands.
     return (g>red+0.035 && g>b+0.025 && g<0.45) ||
-        (MAX(red,MAX(g,b))<0.30 && fabs(red-g)<0.16 && fabs(g-b)<0.13);
+        (MAX(red,MAX(g,b))<0.36 && fabs(red-g)<0.21 && fabs(g-b)<0.16);
 }
 static void LEMChristmasClearDividers(void) {
     for (UIView *v in gLEMChristmasDividers.keyEnumerator.allObjects)
@@ -1800,10 +1803,57 @@ static void LEMChristmasApplyDividers(NSArray<UIView *> *nodes, UIWindow *window
         }
         if (rects.count>=12) break;
     }
+    static CFAbsoluteTime lastLog=0;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    if (now-lastLog>12) {
+        lastLog=now;
+        NSMutableArray *candidates=[NSMutableArray array];
+        for (UIView *v in nodes) {
+            CGRect r=[v convertRect:v.bounds toView:window];
+            if (r.size.width<window.bounds.size.width*0.88 || r.size.height<0.5 || r.size.height>12 || candidates.count>=12) continue;
+            [candidates addObject:[NSString stringWithFormat:@"%@ %.1fx%.1f",NSStringFromClass(v.class),r.size.width,r.size.height]];
+        }
+        FBPTraceLine(@"[LEM Noel] divider hits=%lu candidates=%@",(unsigned long)rects.count,[candidates componentsJoinedByString:@"; "]);
+    }
     for (UIView *v in gLEMChristmasDividers.keyEnumerator.allObjects) if (![seen containsObject:v]) {
         [[gLEMChristmasDividers objectForKey:v] removeFromSuperlayer];
         [gLEMChristmasDividers removeObjectForKey:v];
     }
+}
+// Anchor the sleigh to the actual moving navigation bar, not the UIWindow.
+static void LEMLayoutChristmasSleigh(UIView *logo) {
+    UIWindow *window=logo.window;
+    if (!LEMChristmasTheme() || !LEMBrandGeometry(logo,window) || window.rootViewController.presentedViewController) {
+        [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return;
+    }
+    UIView *host=nil;
+    CGFloat width=window.bounds.size.width;
+    for (UIView *p=logo.superview;p && p!=window;p=p.superview) {
+        CGRect r=[p convertRect:p.bounds toView:window];
+        if (r.size.width>=width*0.85 && r.size.height>=28 && r.size.height<=150) {
+            NSString *name=NSStringFromClass(p.class).lowercaseString;
+            if ([name containsString:@"navigationbar"] || [name containsString:@"navheader"]) {host=p;break;}
+            if (!host) host=p;
+        }
+    }
+    if (!host) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
+    CGRect logoRect=[logo convertRect:logo.bounds toView:host];
+    CGRect hostOnScreen=[host convertRect:host.bounds toView:window];
+    CGFloat left=CGRectGetMaxX(logoRect)+5;
+    CGFloat right=MIN(CGRectGetMaxX(host.bounds)-8,width*0.77-CGRectGetMinX(hostOnScreen));
+    CGFloat available=right-left;
+    if (available<40) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
+    CGFloat w=MIN(105,available),h=w*0.44;
+    CGRect frame=CGRectMake(left+(available-w)/2,CGRectGetMidY(logoRect)-h/2,w,h);
+    if (!gLEMChristmasMoon || gLEMChristmasMoon.superview!=host) {
+        [gLEMChristmasMoon removeFromSuperview];
+        UIImageView *sleigh=[[UIImageView alloc] initWithImage:LEMChristmasSleighArt()];
+        sleigh.userInteractionEnabled=NO; sleigh.accessibilityElementsHidden=YES;
+        sleigh.accessibilityIdentifier=@"lem-christmas-sleigh"; sleigh.contentMode=UIViewContentModeScaleAspectFit;
+        [host addSubview:sleigh]; gLEMChristmasMoon=sleigh;
+        FBPTraceLine(@"[LEM Noel] sleigh anchor=%@",NSStringFromClass(host.class));
+    }
+    if (!CGRectEqualToRect(gLEMChristmasMoon.frame,frame)) gLEMChristmasMoon.frame=frame;
 }
 static void LEMChristmasClearFrames(void) {
     LEMChristmasClearDividers();
@@ -1832,7 +1882,7 @@ static void LEMChristmasFrame(UIView *v, BOOL avatar) {
     [dec addSublayer:ring];
     if (avatar) {
         CALayer *hat=[CALayer layer]; hat.contents=(__bridge id)LEMChristmasHat().CGImage;
-        CGFloat size=MIN(47,w*0.39); hat.frame=CGRectMake(w*0.12,2,size,size*0.75);
+        CGFloat size=MIN(47,w*0.39); hat.frame=CGRectMake(w*0.035,h*0.17,size,size*0.75);
         hat.contentsGravity=kCAGravityResizeAspect; [dec addSublayer:hat];
     } else {
         CAShapeLayer *snow=[CAShapeLayer layer]; snow.frame=dec.bounds;
@@ -1948,6 +1998,18 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         }
     }
     if (!gLEMChristmasProfileVisible) emptyCover=nil;
+    static CFAbsoluteTime lastProfileLog=0;
+    CFAbsoluteTime profileNow=CFAbsoluteTimeGetCurrent();
+    if (gLEMChristmasProfileVisible && profileNow-lastProfileLog>12) {
+        lastProfileLog=profileNow;
+        NSMutableArray *candidates=[NSMutableArray array];
+        for (UIView *v in visibleNodes) {
+            CGRect r=[v convertRect:v.bounds toView:window];
+            if (r.size.width<width*0.85 || r.size.height<height*0.15 || r.size.height>height*0.4 || CGRectGetMinY(r)>window.safeAreaInsets.top+35 || candidates.count>=10) continue;
+            [candidates addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f",NSStringFromClass(v.class),r.size.width,r.size.height]];
+        }
+        FBPTraceLine(@"[LEM Noel] profile cover=%@ avatars=%lu candidates=%@",emptyCover?NSStringFromClass(emptyCover.class):@"none",(unsigned long)avatars.count,[candidates componentsJoinedByString:@"; "]);
+    }
     if (gLEMChristmasEmptyCover!=emptyCover || (emptyCover && !CGRectEqualToRect(gLEMChristmasCoverArt.frame,emptyCover.bounds))) {
         [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=emptyCover;
         if (emptyCover) {
@@ -1992,24 +2054,8 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects) if (![seen containsObject:v]) {
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer]; [gLEMChristmasFrames removeObjectForKey:v];
     }
-    // Moon fits only inside the blank space between the feed logo and action buttons.
-    UIView *logo=gLEMBrandView;
-    if (!gLEMChristmasProfileVisible && LEMBrandGeometry(logo,window)) {
-        CGRect r=[logo convertRect:logo.bounds toView:window];
-        CGFloat left=CGRectGetMaxX(r)+6, right=width*0.77, available=right-left;
-        if (available>=48) {
-            CGFloat w=MIN(105,available),h=w*0.44;
-            CGRect frame=CGRectMake(left+(available-w)/2,CGRectGetMidY(r)-h/2,w,h);
-            if (!gLEMChristmasMoon || gLEMChristmasMoon.superview!=window) {
-                [gLEMChristmasMoon removeFromSuperview];
-                UIImageView *moon=[[UIImageView alloc] initWithImage:LEMChristmasSleighArt()];
-                moon.userInteractionEnabled=NO; moon.accessibilityElementsHidden=YES;
-                moon.accessibilityIdentifier=@"lem-christmas-moon"; moon.contentMode=UIViewContentModeScaleAspectFit;
-                [window addSubview:moon]; gLEMChristmasMoon=moon;
-            }
-            gLEMChristmasMoon.frame=frame;
-        } else { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
-    } else { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
+    if (gLEMChristmasProfileVisible) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
+    else LEMLayoutChristmasSleigh(gLEMBrandView);
 }
 
 static void LEMRefreshSakuraEffects(UIWindow *window) {
@@ -2135,6 +2181,8 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     FBPTraceFire("chrome.FBMovableNavigationBarView.layoutSubviews");
     %orig;
     FBPAttachWordmarkGesture(self);
+    UIView *logo=gLEMBrandView;
+    if (logo && [logo isDescendantOfView:self]) LEMLayoutChristmasSleigh(logo);
 }
 
 %end
