@@ -38,6 +38,16 @@ static inline UIColor *LEMThemeSurface(NSInteger level) {
     return [UIColor colorWithRed:MIN(0.42,r+0.055) green:MIN(0.42,g+0.032) blue:MIN(0.42,blue+0.039) alpha:1];
 }
 static inline BOOL LEMThemeEnabled(void) { return FBPEnabled(@"lemStudioSakura"); }
+static inline BOOL LEMChristmasTheme(void) {
+    return LEMThemeEnabled() && [[FBPPrefs.shared stringForKey:@"lemThemeName"] isEqualToString:@"Noel 🎄"];
+}
+static inline NSString *LEMThemeBrand(NSString *name) {
+    if (!name.length || name.length>24) name=@"lembook";
+    return LEMChristmasTheme() ? [name stringByAppendingString:@" 🎄"] : name;
+}
+static inline UIColor *LEMChristmasRed(void) { return LEMThemeColor(@"#D64D59",0xD64D59); }
+static inline UIColor *LEMChristmasGold(void) { return LEMThemeColor(@"#F1D08A",0xF1D08A); }
+static inline UIColor *LEMChristmasGreen(void) { return LEMThemeColor(@"#62C69A",0x62C69A); }
 static inline BOOL LEMStudioThemeEnabled(void) {
     return FBPEnabled(@"lemStudioSakura") || FBPEnabled(@"lemStudioPink");
 }
