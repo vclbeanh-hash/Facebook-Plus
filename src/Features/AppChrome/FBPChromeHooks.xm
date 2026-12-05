@@ -378,6 +378,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     CGRect best = CGRectNull;
+    UIView *bestAnchor = nil;
+    NSMapTable *axOwners = [NSMapTable strongToWeakObjectsMapTable];
     CGFloat score = -CGFLOAT_MAX;
     NSMutableArray<NSValue *> *markers = [NSMutableArray array];
     NSUInteger cursor = 0;
@@ -408,7 +410,16 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
                     // Prefer the large centered name heading over small labels.
                     CGFloat candidate = MIN(rect.size.height, 48.0)*2 -
                         fabs(CGRectGetMidX(rect)-CGRectGetMidX(root.bounds))*0.4;
-                    if (candidate > score) { score = candidate; best = rect; }
+                    UIView *anchor = v ?: [axOwners objectForKey:element];
+                    if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
+                        id container = [element accessibilityContainer];
+                        if ([container isKindOfClass:UIView.class]) anchor = container;
+                    }
+                    if (anchor && anchor.window == root && candidate > score) {
+                        score = candidate;
+                        best = rect;
+                        bestAnchor = anchor;
+                    }
                 }
             }
         }
@@ -417,7 +428,11 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             NSArray *elements = v.accessibilityElements;
             if ([elements isKindOfClass:NSArray.class]) {
                 NSUInteger limit = MIN(elements.count, (NSUInteger)80);
-                for (NSUInteger i=0;i<limit;i++) [queue addObject:elements[i]];
+                for (NSUInteger i=0;i<limit;i++) {
+                    id ax = elements[i];
+                    [axOwners setObject:v forKey:ax];
+                    [queue addObject:ax];
+                }
             }
         }
     }
@@ -429,7 +444,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             if (delta > 0 && delta < 250) { hasProfileMarker = YES; break; }
         }
     }
-    if (!hasProfileMarker) { if (accessory) accessory.hidden = YES; return; }
+    if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     BOOL labeled = selected < 3 || selected == 5;
@@ -449,8 +464,34 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         if (accessory) accessory.hidden = YES;
         return;
     }
+    // Keep the icon in the scrolling content tree. An overlay on UIWindow
+    // cannot track a name while scrolling between accessibility scans.
+    UIView *host = bestAnchor;
+    UIScrollView *scroll = nil;
+    for (UIView *ancestor = bestAnchor; ancestor && ancestor != root; ancestor = ancestor.superview) {
+        if ([ancestor isKindOfClass:UIScrollView.class]) { scroll = (UIScrollView *)ancestor; break; }
+    }
+    if (scroll) {
+        CGRect viewport = [scroll convertRect:scroll.bounds toView:root];
+        if (!CGRectContainsRect(viewport, frame) || !CGRectContainsRect(viewport, best)) {
+            if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; }
+            return;
+        }
+    }
+    // Prefer the nearest actual content ancestor with enough room. Do not
+    // cross the scroll boundary, and never fall back to the window.
+    while (host && host != root && host != scroll &&
+           !CGRectContainsRect(host.bounds, [host convertRect:frame fromView:root])) {
+        host = host.superview;
+    }
+    if (!host || host == root || host.window != root ||
+        (scroll && host != scroll && ![host isDescendantOfView:scroll])) {
+        if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; }
+        return;
+    }
+    CGRect localFrame = [host convertRect:frame fromView:root];
     if (!accessory) {
-        accessory = [[UIView alloc] initWithFrame:frame];
+        accessory = [[UIView alloc] initWithFrame:localFrame];
         accessory.userInteractionEnabled = NO;
         accessory.isAccessibilityElement = YES;
         accessory.accessibilityLabel = @"Biểu tượng trang trí LEM, không xác minh";
@@ -464,7 +505,6 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         caption.font = [UIFont systemFontOfSize:9 weight:UIFontWeightBold];
         caption.textColor = UIColor.secondaryLabelColor;
         [accessory addSubview:caption];
-        [root addSubview:accessory];
         objc_setAssociatedObject(root, &kLEMProfileAccessory, accessory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     NSArray<NSString *> *symbols = @[@"checkmark.circle", @"checkmark.circle", @"checkmark.circle",
@@ -489,9 +529,10 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     caption.text = @"Demo";
     caption.frame = CGRectMake(size+3,0,36,size+4);
     caption.hidden = index >= 3 && index != 5;
-    if (!CGRectEqualToRect(accessory.frame, frame)) accessory.frame = frame;
+    if (accessory.superview != host) [host addSubview:accessory];
+    if (!CGRectEqualToRect(accessory.frame, localFrame)) accessory.frame = localFrame;
     accessory.hidden = NO;
-    [root bringSubviewToFront:accessory];
+    [host bringSubviewToFront:accessory];
 }
 // Feed/comment decorations are limited to non-verification symbols.
 static NSString *LEMDecorativeSymbol(NSInteger index) {
