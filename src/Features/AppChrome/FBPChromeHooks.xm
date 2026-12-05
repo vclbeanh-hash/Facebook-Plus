@@ -1082,9 +1082,31 @@ static __weak UIView *gFBPWordmarkTarget = nil;
 static __weak UIView *gLEMBrandView = nil;
 static __weak UILabel *gLEMBrandLabel = nil;
 static float gLEMBrandOriginalOpacity = 1;
+// Narrow fallback for the unlabelled 128x32 image observed in Facebook 589
+// on iPhone 14 Pro Max. Require a matching navigation wrapper and position.
+static BOOL LEMBrandFallback(UIView *logo, UIWindow *window) {
+    if (![logo isKindOfClass:UIImageView.class] || !window || logo.window!=window) return NO;
+    UIImageView *image=(UIImageView *)logo;
+    if (!image.image || image.image.size.height<=0 ||
+        image.image.size.width/image.image.size.height<3.0) return NO;
+    CGRect r=[logo convertRect:logo.bounds toView:window];
+    if (fabs(r.size.width-128)>3 || fabs(r.size.height-32)>3 ||
+        CGRectGetMinX(r)<28 || CGRectGetMinX(r)>65 ||
+        CGRectGetMidY(r)<window.safeAreaInsets.top+12 ||
+        CGRectGetMidY(r)>window.safeAreaInsets.top+55) return NO;
+    BOOL wrapper=NO, navigation=NO;
+    for (UIView *p=logo.superview;p && p!=window;p=p.superview) {
+        if (p.hidden || p.alpha<0.05) return NO;
+        NSString *cn=NSStringFromClass(p.class);
+        if ([cn containsString:@"FDSTouchStatePassThroughWrapperView"]) wrapper=YES;
+        if ([cn containsString:@"NavigationBar"] || [cn containsString:@"NavHeader"]) navigation=YES;
+    }
+    return wrapper && navigation;
+}
 static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
     if (!logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
-    if (!FBPIsWordmarkView(logo)) return NO;
+    if (!FBPIsWordmarkView(logo) && !LEMBrandFallback(logo,window)) return NO;
+    for (UIView *p=logo.superview;p && p!=window;p=p.superview) if (p.hidden || p.alpha<0.05) return NO;
     CGRect r=[logo convertRect:logo.bounds toView:window];
     return !CGRectIsEmpty(r) && r.size.width>=55 && r.size.width<=CGRectGetWidth(window.bounds)*0.76 &&
         r.size.height>=10 && r.size.height<=64 && r.size.width>r.size.height*1.65 &&
@@ -1144,7 +1166,26 @@ static void LEMRefreshWordmark(UIWindow *window) {
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
     if (now-lastSearch<1.0) return;
     lastSearch=now;
-    UIView *logo=FBPFirstViewWhere(window,1200,^BOOL(UIView *candidate){ return LEMBrandGeometry(candidate,window); });
+    UIView *logo=FBPFirstViewWhere(window,1200,^BOOL(UIView *candidate){
+        return FBPIsWordmarkView(candidate) && LEMBrandGeometry(candidate,window);
+    });
+    if (!logo) {
+        NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
+        UIView *unique=nil;
+        NSUInteger matches=0;
+        for (NSUInteger i=0;i<queue.count && i<1200;i++) {
+            UIView *v=queue[i];
+            if (v.hidden || v.alpha<0.05) continue;
+            [queue addObjectsFromArray:v.subviews];
+            if (LEMBrandFallback(v,window) && LEMBrandGeometry(v,window)) {
+                matches++; unique=v;
+            }
+        }
+        if (matches==1) {
+            logo=unique;
+            FBPTraceLine(@"[LEM Studio] unique 128x32 header image fallback");
+        }
+    }
     if (logo) LEMStudioBrand(logo);
     else {
         static CFAbsoluteTime lastLog=0;
@@ -1161,8 +1202,12 @@ static void LEMRefreshWordmark(UIWindow *window) {
                     CGRectGetMaxY(r)>window.safeAreaInsets.top+100 ||
                     r.size.width<55 || r.size.width>CGRectGetWidth(window.bounds)*0.76 ||
                     r.size.height<10 || r.size.height>64 || r.size.width<r.size.height*1.65) continue;
-                [candidates addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f match=%d",
-                    NSStringFromClass(v.class),r.size.width,r.size.height,FBPIsWordmarkView(v)]];
+                NSMutableArray<NSString *> *parents=[NSMutableArray array];
+                for (UIView *p=v.superview;p && p!=window && parents.count<6;p=p.superview)
+                    [parents addObject:NSStringFromClass(p.class)];
+                [candidates addObject:[NSString stringWithFormat:@"%@ x=%.0f y=%.0f %.0fx%.0f match=%d parents=%@",
+                    NSStringFromClass(v.class),r.origin.x,r.origin.y,r.size.width,r.size.height,
+                    FBPIsWordmarkView(v),[parents componentsJoinedByString:@"/"]]];
             }
             FBPTraceLine(@"[LEM Studio] wordmark not found; header candidates=%@",[candidates componentsJoinedByString:@"; "]);
         }
