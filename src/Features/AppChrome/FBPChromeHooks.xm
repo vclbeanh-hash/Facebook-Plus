@@ -335,46 +335,108 @@ static void FBPApplyTabBarGlass(UIView *bar) {
 
 // Comment glass: apply only to a recognizable presented comment controller.
 // Keep the content cells, editor, keyboard and touch routing intact.
-// Local decorative accessory only. Never alters Facebook's name, verified
-// state, attributed text, identity metadata or outgoing requests. A visible
-// LEM label accompanies every accessory, including checkmarks.
+// LEM local decoration, with a clearly identified non-verification checkmark.
+// Use the actual visible accessibility text (including ComponentKit elements),
+// rather than assuming the page is backed by FBProfile* and UILabel.
 static char kLEMProfileAccessory;
-static void LEMApplyProfileDecoration(UIViewController *controller) {
-    if (!controller.isViewLoaded || !controller.view.window) return;
-    UIView *root = controller.view;
+static NSString *LEMNormalizedName(NSString *value) {
+    if (![value isKindOfClass:NSString.class]) return @"";
+    NSArray *parts = [value componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *part in parts) if (part.length) [words addObject:part];
+    return [[words componentsJoinedByString:@" "] lowercaseString];
+}
+static CGRect LEMVisibleAXRect(id element, UIWindow *window) {
+    if (![element respondsToSelector:@selector(accessibilityFrame)]) return CGRectNull;
+    CGRect screenRect = [element accessibilityFrame];
+    if (CGRectIsEmpty(screenRect) || CGRectIsInfinite(screenRect)) return CGRectNull;
+    return [window convertRect:screenRect fromCoordinateSpace:window.screen.coordinateSpace];
+}
+static BOOL LEMProfileMarker(NSString *value) {
+    NSString *text = LEMNormalizedName(value);
+    return [text containsString:@"người theo dõi"] || [text containsString:@"đang theo dõi"] ||
+        [text containsString:@"followers"] || [text containsString:@"following"] ||
+        [text isEqualToString:@"thông tin cá nhân"] || [text isEqualToString:@"personal details"] ||
+        [text isEqualToString:@"bảng điều khiển"] || [text isEqualToString:@"professional dashboard"];
+}
+static void LEMApplyProfileDecoration(UIWindow *root) {
+    if (!root || !NSThread.isMainThread) return;
     UIView *accessory = objc_getAssociatedObject(root, &kLEMProfileAccessory);
-    NSString *className = NSStringFromClass(controller.class).lowercaseString;
-    if (![className hasPrefix:@"fb"] || ![className containsString:@"profile"] ||
-        !FBPEnabled(@"lemProfileDecorationEnabled")) {
+    if (!FBPEnabled(@"lemProfileDecorationEnabled") ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         if (accessory) accessory.hidden = YES;
         return;
     }
-    NSString *target = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
     if (!target.length) { if (accessory) accessory.hidden = YES; return; }
-    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:root.subviews];
-    UILabel *name = nil;
-    NSUInteger count = 0;
-    while (queue.count && count++ < 450) {
-        UIView *v = queue.firstObject;
-        [queue removeObjectAtIndex:0];
-        if (v == accessory || v.hidden || v.alpha < 0.05) continue;
-        if ([v isKindOfClass:UILabel.class]) {
-            UILabel *label = (UILabel *)v;
-            if (label.font.pointSize >= 23 &&
-                [label.text isEqualToString:target] &&
-                label.numberOfLines <= 1 && label.bounds.size.width > 0) {
-                name = label; break;
+    NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    CGRect best = CGRectNull;
+    CGFloat score = -CGFLOAT_MAX;
+    NSMutableArray<NSValue *> *markers = [NSMutableArray array];
+    NSUInteger cursor = 0;
+    while (cursor < queue.count && cursor < 1800) {
+        id element = queue[cursor++];
+        if (element == accessory || [seen containsObject:element]) continue;
+        [seen addObject:element];
+        BOOL isView = [element isKindOfClass:UIView.class];
+        UIView *v = isView ? (UIView *)element : nil;
+        if (v && (v.hidden || v.alpha < 0.05)) continue;
+        NSString *className = NSStringFromClass([element class]);
+        if ([className hasPrefix:@"FBPLEM"] || [className hasPrefix:@"FBPSettings"]) continue;
+        if ([element respondsToSelector:@selector(accessibilityLabel)]) {
+            NSString *label = [element accessibilityLabel];
+            CGRect rect = LEMVisibleAXRect(element, root);
+            if (v && [v isKindOfClass:UILabel.class]) {
+                UILabel *uiLabel = (UILabel *)v;
+                if (uiLabel.text.length) label = uiLabel.text;
+                rect = [v convertRect:[uiLabel textRectForBounds:v.bounds limitedToNumberOfLines:1] toView:root];
+            }
+            if (CGRectIsNull(rect) && v) rect = [v convertRect:v.bounds toView:root];
+            if (!CGRectIsNull(rect) && CGRectIntersectsRect(root.bounds, rect)) {
+                if (LEMProfileMarker(label)) [markers addObject:[NSValue valueWithCGRect:rect]];
+                if ([LEMNormalizedName(label) isEqualToString:target] &&
+                    rect.size.height >= 17 && rect.size.height <= 90 &&
+                    rect.size.width >= 35 && CGRectGetMidY(rect) > 100 &&
+                    CGRectGetMidY(rect) < CGRectGetHeight(root.bounds)*0.72) {
+                    // Prefer the large centered name heading over small labels.
+                    CGFloat candidate = MIN(rect.size.height, 48.0)*2 -
+                        fabs(CGRectGetMidX(rect)-CGRectGetMidX(root.bounds))*0.4;
+                    if (candidate > score) { score = candidate; best = rect; }
+                }
             }
         }
-        [queue addObjectsFromArray:v.subviews];
+        if (v) {
+            [queue addObjectsFromArray:v.subviews];
+            NSArray *elements = v.accessibilityElements;
+            if ([elements isKindOfClass:NSArray.class]) {
+                NSUInteger limit = MIN(elements.count, (NSUInteger)80);
+                for (NSUInteger i=0;i<limit;i++) [queue addObject:elements[i]];
+            }
+        }
     }
-    if (!name) { if (accessory) accessory.hidden = YES; return; }
-    CGRect text = [name textRectForBounds:name.bounds limitedToNumberOfLines:1];
-    CGRect labelRect = [name convertRect:text toView:root];
+    BOOL hasProfileMarker = NO;
+    if (!CGRectIsNull(best)) {
+        for (NSValue *value in markers) {
+            CGRect marker = value.CGRectValue;
+            CGFloat delta = CGRectGetMidY(marker)-CGRectGetMidY(best);
+            if (delta > 0 && delta < 250) { hasProfileMarker = YES; break; }
+        }
+    }
+    if (!hasProfileMarker) { if (accessory) accessory.hidden = YES; return; }
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
-    CGFloat width = size + 29.0;
-    CGRect frame = CGRectMake(CGRectGetMaxX(labelRect)+5.0,
-        CGRectGetMidY(labelRect)-(size+4.0)/2.0, width, size+4.0);
+    NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
+    BOOL labeled = selected < 3 || selected == 5;
+    CGFloat width = size + (labeled ? 29.0 : 0.0);
+    // Some AX containers span the whole heading. Estimate text width only
+    // for centered, broad containers; never draw beyond the screen.
+    CGFloat right = CGRectGetMaxX(best);
+    if (best.size.width > CGRectGetWidth(root.bounds)*0.72) {
+        CGFloat fontSize = MIN(27.0,MAX(22.0,best.size.height*0.72));
+        CGFloat measured = [target sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:fontSize]}].width;
+        right = CGRectGetMidX(best)+measured/2;
+    }
+    CGRect frame = CGRectMake(right+5.0, CGRectGetMidY(best)-(size+4.0)/2.0, width, size+4.0);
     if (!CGRectContainsRect(root.bounds, frame)) {
         if (accessory) accessory.hidden = YES;
         return;
@@ -417,8 +479,32 @@ static void LEMApplyProfileDecoration(UIViewController *controller) {
     image.layer.shadowOffset = CGSizeZero;
     UILabel *caption = (UILabel *)[accessory viewWithTag:2];
     caption.frame = CGRectMake(size+3,0,26,size+4);
+    caption.hidden = index >= 3 && index != 5;
     if (!CGRectEqualToRect(accessory.frame, frame)) accessory.frame = frame;
     accessory.hidden = NO;
+    [root bringSubviewToFront:accessory];
+}
+static void LEMStartProfileDecoration(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(__unused NSTimer *timer) {
+                static __weak UIWindow *lastWindow = nil;
+                if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
+                    UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
+                    if (previous) previous.hidden = YES;
+                    return;
+                }
+                UIWindow *window = [FBPToastWindow appKeyWindow];
+                if (lastWindow && window != lastWindow) {
+                    UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
+                    if (previous) previous.hidden = YES;
+                }
+                lastWindow = window;
+                LEMApplyProfileDecoration(window);
+            }];
+        });
+    });
 }
 
 %group LEMCommentGlass
@@ -426,7 +512,6 @@ static void LEMApplyProfileDecoration(UIViewController *controller) {
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!self.isViewLoaded || !self.view.window) return;
-    LEMApplyProfileDecoration(self);
     NSString *name = NSStringFromClass(self.class).lowercaseString;
     if (![name hasPrefix:@"fb"] || ![name containsString:@"comment"]) return;
     UIViewController *host = self.navigationController ?: self;
@@ -693,6 +778,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 #pragma mark - Init
 
 void FBPInitChromeHooks(void) {
+    LEMStartProfileDecoration();
     FBP_ONCE(gLEMCommentGlass) { %init(LEMCommentGlass); }
     if (objc_getClass("FBTabBarContainerView") ||
         objc_getClass("FBTabBarItemDefaultView")) {
