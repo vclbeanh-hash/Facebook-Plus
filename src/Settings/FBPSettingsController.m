@@ -899,8 +899,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
         @{ kRowTitle : FBPL(@"cat.appearance.title"), kRowDesc : FBPL(@"cat.appearance.summary"),
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
-                FBPSwitchRow(@"lemStudioSakura", @"Sakura Night", @"Một công tắc đổi nền, màu nhấn và kính trong chế độ tối", @"moon.stars.fill"),
-                FBPActionRow(kActionStudio, @"Tùy chỉnh giao diện", @"Hoa rơi • Logo • Emoji • Kính & màu sắc", @"paintpalette", NO),
+                FBPActionRow(kActionStudio, @"Chủ đề & giao diện", @"Theme • Hiệu ứng • Logo • Emoji • Kính", @"paintpalette", NO),
             ]),
             FBPSection(nil, @[
                 FBPSwitchRow(FBPKeyDisableHDR, FBPL(@"row.disablehdr.title"), FBPL(@"row.disablehdr.desc"), @"sun.max"),
@@ -1129,6 +1128,12 @@ static UIImage *LEMIconDecode(NSURL *url) {
 @property(nonatomic,strong) NSTimer *previewTimer;
 @property(nonatomic,strong) NSArray<UIStackView *> *studioPages;
 @property(nonatomic,strong) UISegmentedControl *studioTabs;
+@property(nonatomic,strong) UIButton *themePicker;
+@property(nonatomic,strong) UIButton *effectPicker;
+@property(nonatomic,strong) UISwitch *themeSwitch;
+@property(nonatomic,strong) UITextField *baseField;
+@property(nonatomic,strong) UITextField *cardField;
+@property(nonatomic,strong) UIView *themeSample;
 @end
 @implementation FBPLEMStudioController
 - (UILabel *)label:(NSString *)text {
@@ -1159,7 +1164,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     for (NSUInteger i=0;i<self.studioPages.count;i++) self.studioPages[i].hidden=(i!=(NSUInteger)tabs.selectedSegmentIndex);
 }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title=@"Tùy chỉnh giao diện"; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    [super viewDidLoad]; self.title=@"Chủ đề & giao diện"; self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     self.view.backgroundColor=FBPPanelColor();
     UIScrollView *scroll=[[UIScrollView alloc] init]; scroll.translatesAutoresizingMaskIntoConstraints=NO;
     scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag; [self.view addSubview:scroll];
@@ -1186,26 +1191,24 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.glassPreview=[[UIView alloc] init]; self.glassPreview.layer.cornerRadius=18;
     [self.glassPreview.heightAnchor constraintEqualToConstant:42].active=YES; [self.stack addArrangedSubview:self.glassPreview];
     UIStackView *rootStack=self.stack;
-    self.studioTabs=[[UISegmentedControl alloc] initWithItems:@[@"Hoa rơi",@"Logo & emoji",@"Kính & màu"]];
+    self.studioTabs=[[UISegmentedControl alloc] initWithItems:@[@"Chủ đề",@"Hiệu ứng",@"Logo",@"Kính"]];
     self.studioTabs.selectedSegmentIndex=0;
     self.studioTabs.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
     [self.studioTabs addTarget:self action:@selector(studioTabChanged:) forControlEvents:UIControlEventValueChanged];
     [rootStack addArrangedSubview:self.studioTabs];
-    UIStackView *flowers=[self studioPage], *identity=[self studioPage], *glass=[self studioPage];
-    self.studioPages=@[flowers,identity,glass];
+    UIStackView *theme=[self studioPage], *flowers=[self studioPage], *identity=[self studioPage], *glass=[self studioPage];
+    self.studioPages=@[theme,flowers,identity,glass];
     for (UIStackView *page in self.studioPages) [rootStack addArrangedSubview:page];
+    self.stack=theme;
+    [self addThemeControls];
     self.stack=identity;
     [self addSwitch:@"Tên tùy chỉnh trong Facebook" key:@"lemStudioBranding"];
     self.nameField=[self field:@"Tên logo (tối đa 24 ký tự)" key:@"lemStudioBrand" fallback:@"lembook"];
     self.stack=flowers;
-    [self addSwitch:@"Cánh hoa rơi trên bảng tin" key:@"lemSakuraPetals"];
-    [self.stack addArrangedSubview:[self label:@"Kiểu hoa rơi"]];
-    UISegmentedControl *flowerStyle=[[UISegmentedControl alloc] initWithItems:@[@"Hoa 🌸",@"Cánh",@"Tim 🩷",@"Hỗn hợp"]];
-    flowerStyle.accessibilityIdentifier=@"lemSakuraFlowerStyle";
-    flowerStyle.selectedSegmentIndex=MAX(0,MIN(3,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
-    flowerStyle.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
-    [flowerStyle addTarget:self action:@selector(sakuraOption:) forControlEvents:UIControlEventValueChanged];
-    [self.stack addArrangedSubview:flowerStyle];
+    [self addSwitch:@"Hiệu ứng rơi trên bảng tin" key:@"lemSakuraPetals"];
+    [self.stack addArrangedSubview:[self label:@"Kiểu hiệu ứng"]];
+    self.effectPicker=[self studioButton:@"Chọn hiệu ứng" action:@selector(chooseEffect:)];
+    [self.stack addArrangedSubview:self.effectPicker];
     [self.stack addArrangedSubview:[self label:@"Mật độ hoa rơi"]];
     UISegmentedControl *density=[[UISegmentedControl alloc] initWithItems:@[@"Ít · 12",@"Vừa · 20",@"Nhiều · 30"]];
     density.accessibilityIdentifier=@"lemSakuraDensity";
@@ -1213,26 +1216,16 @@ static UIImage *LEMIconDecode(NSURL *url) {
     density.selectedSegmentTintColor=[LEMStudioColor() colorWithAlphaComponent:0.6];
     [density addTarget:self action:@selector(sakuraOption:) forControlEvents:UIControlEventValueChanged];
     [self.stack addArrangedSubview:density];
-    UILabel *petalNote=[self label:@"Hoa năm cánh, cánh rời hoặc tim. Tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Hiệu ứng chạy trên bảng tin; bật Sakura Night ở trang Giao diện."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
+    UILabel *petalNote=[self label:@"Tự tắt khi tiết kiệm pin hoặc giảm chuyển động. Hiệu ứng chạy trên bảng tin khi bật chủ đề."]; petalNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:petalNote];
     self.stack=glass;
-    [self addSwitch:@"Màu nhấn Sakura (Beta)" key:@"lemSakuraAccent"];
-    [self addSwitch:@"Kính màu khi không dùng Sakura" key:@"lemStudioPink"];
+    [self addSwitch:@"Màu nhấn nút & Story (Beta)" key:@"lemSakuraAccent"];
+    [self addSwitch:@"Kính màu khi tắt chủ đề" key:@"lemStudioPink"];
     [self addSwitch:@"Kính lỏng" key:@"lemGlassEnabled"];
     [self addSwitch:@"Pure Glass" key:@"lemPureGlass"];
-    [self addSwitch:@"OLED đen khi tắt Sakura" key:FBPKeyOLED];
+    [self addSwitch:@"OLED đen khi tắt chủ đề" key:FBPKeyOLED];
     [self addSwitch:@"Đường phân cách bài viết" key:FBPKeyOLEDDividers];
     [self addSwitch:@"Giảm hiệu ứng khi pin yếu" key:@"lemSmartPerformance"];
     [self addSwitch:@"Glass Comments (Beta)" key:@"lemGlassComments"];
-    self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
-    UIStackView *colors=[[UIStackView alloc] init]; colors.distribution=UIStackViewDistributionFillEqually; colors.spacing=8;
-    for (NSString *hex in @[@"#FFB7CE",@"#F58AB3",@"#FF2D85",@"#BF99FF",@"#E9B949",@"#168AFF"]) {
-        UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; button.accessibilityIdentifier=hex;
-        unsigned int rgb=0; [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
-        button.backgroundColor=[UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
-        button.layer.cornerRadius=12; [button.heightAnchor constraintEqualToConstant:34].active=YES;
-        [button addTarget:self action:@selector(color:) forControlEvents:UIControlEventTouchUpInside]; [colors addArrangedSubview:button];
-    }
-    [self.stack addArrangedSubview:colors];
     self.glassValue=[self label:@"Độ trong suốt của kính"]; [self.stack addArrangedSubview:self.glassValue];
     self.glass=[[UISlider alloc] init]; self.glass.minimumValue=0; self.glass.maximumValue=1; self.glass.minimumTrackTintColor=LEMStudioColor(); self.glass.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:0.25];
     self.glass.value=[FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]; [self.glass addTarget:self action:@selector(sliders:) forControlEvents:UIControlEventValueChanged]; [self.stack addArrangedSubview:self.glass];
@@ -1252,6 +1245,115 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self studioTabChanged:self.studioTabs];
     [self refresh];
 }
+- (UIButton *)studioButton:(NSString *)title action:(SEL)action {
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *cfg=[UIButtonConfiguration tintedButtonConfiguration];
+    cfg.title=title; cfg.baseForegroundColor=LEMStudioColor();
+    button.configuration=cfg;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:42].active=YES;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+- (NSArray<NSArray<NSString *> *> *)themePresets {
+    return @[
+        @[@"Sakura",@"#160E18",@"#251925",@"#F58AB3"],
+        @[@"OLED",@"#000000",@"#181818",@"#FFFFFF"],
+        @[@"Ocean",@"#071722",@"#102B3D",@"#68C9F5"],
+        @[@"Lavender",@"#171022",@"#29203D",@"#BD9AF7"],
+        @[@"Luxury Gold",@"#12110D",@"#292319",@"#D4B882"],
+        @[@"Matcha",@"#101B13",@"#203326",@"#A6C98A"],
+        @[@"Snow",@"#111D2D",@"#20334A",@"#D4EAFF"],
+        @[@"Crimson",@"#1C0B10",@"#321820",@"#FF526E"]
+    ];
+}
+- (void)addThemeControls {
+    UIStackView *row=[[UIStackView alloc] init]; row.alignment=UIStackViewAlignmentCenter;
+    [row addArrangedSubview:[self label:@"Áp dụng chủ đề"]];
+    [row addArrangedSubview:[[UIView alloc] init]];
+    self.themeSwitch=[[UISwitch alloc] init]; self.themeSwitch.accessibilityIdentifier=@"lemStudioSakura";
+    self.themeSwitch.on=LEMThemeEnabled(); self.themeSwitch.onTintColor=LEMStudioColor();
+    [self.themeSwitch addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+    [row addArrangedSubview:self.themeSwitch]; [self.stack addArrangedSubview:row];
+    self.themePicker=[self studioButton:@"Chọn chủ đề" action:@selector(chooseTheme:)];
+    [self.stack addArrangedSubview:self.themePicker];
+    self.themeSample=[[UIView alloc] init]; self.themeSample.layer.cornerRadius=14;
+    [self.themeSample.heightAnchor constraintEqualToConstant:48].active=YES;
+    [self.stack addArrangedSubview:self.themeSample];
+    self.baseField=[self field:@"Màu nền chính · HEX" key:@"lemThemeBase" fallback:@"#160E18"];
+    self.cardField=[self field:@"Màu bài viết & menu · HEX" key:@"lemThemeCard" fallback:@"#251925"];
+    self.hexField=[self field:@"Màu nhấn · HEX" key:@"lemStudioColor" fallback:@"#F58AB3"];
+    [self.stack addArrangedSubview:[self studioButton:@"Lưu / tải bộ màu cá nhân" action:@selector(themeLibrary:)]];
+    UILabel *note=[self label:@"Chủ đề dùng bảng màu tối để chữ dễ đọc. Chọn preset hoặc nhập màu HEX riêng. Chữ và hình ảnh gốc được giữ nguyên."];
+    note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
+}
+- (void)showStudioSheet:(UIAlertController *)sheet from:(UIButton *)sender {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView=sender;
+    sheet.popoverPresentationController.sourceRect=sender.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)applyTheme:(NSArray<NSString *> *)entry {
+    if (entry.count!=4 || !LEMThemeDarkHex(entry[1]) || !LEMThemeDarkHex(entry[2]) || !LEMThemeHex(entry[3])) return;
+    [FBPPrefs.shared setString:entry[0] forKey:@"lemThemeName"];
+    [FBPPrefs.shared setString:entry[1] forKey:@"lemThemeBase"];
+    [FBPPrefs.shared setString:entry[2] forKey:@"lemThemeCard"];
+    [FBPPrefs.shared setString:entry[3] forKey:@"lemStudioColor"];
+    [FBPPrefs.shared setBool:YES forKey:@"lemStudioSakura"];
+    self.baseField.text=entry[1]; self.cardField.text=entry[2]; self.hexField.text=entry[3];
+    self.themeSwitch.on=YES; [FBPPrefs.shared commit]; [self refresh];
+}
+- (void)chooseTheme:(UIButton *)sender {
+    [self.view endEditing:YES];
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Chọn chủ đề" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    for (NSArray<NSString *> *entry in [self themePresets]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:entry[0] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){[weakSelf applyTheme:entry];}]];
+    }
+    [self showStudioSheet:sheet from:sender];
+}
+- (NSArray<NSString *> *)savedTheme:(NSUInteger)slot {
+    NSString *key=[NSString stringWithFormat:@"lemThemeSlot%lu",(unsigned long)slot];
+    NSString *json=[FBPPrefs.shared stringForKey:key];
+    id value=json.length?[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL]:nil;
+    if (![value isKindOfClass:NSArray.class] || [value count]!=4) return nil;
+    for (id item in value) if (![item isKindOfClass:NSString.class]) return nil;
+    return value;
+}
+- (void)themeLibrary:(UIButton *)sender {
+    [self.view endEditing:YES];
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Kho theme cá nhân" message:@"3 ô lưu, lưu lại sẽ thay bộ màu cũ trong ô đó." preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    for (NSUInteger i=1;i<=3;i++) {
+        NSArray<NSString *> *saved=[self savedTheme:i];
+        if (saved) [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Tải ô %lu · %@",(unsigned long)i,saved[0]] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){[weakSelf applyTheme:saved];}]];
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Lưu vào ô %lu",(unsigned long)i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            NSArray *entry=@[[FBPPrefs.shared stringForKey:@"lemThemeName"] ?: @"Custom",
+                [FBPPrefs.shared stringForKey:@"lemThemeBase"] ?: @"#160E18",
+                [FBPPrefs.shared stringForKey:@"lemThemeCard"] ?: @"#251925",
+                [FBPPrefs.shared stringForKey:@"lemStudioColor"] ?: @"#F58AB3"];
+            NSData *data=[NSJSONSerialization dataWithJSONObject:entry options:0 error:NULL];
+            if (data) {
+                NSString *key=[NSString stringWithFormat:@"lemThemeSlot%lu",(unsigned long)i];
+                [FBPPrefs.shared setString:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] forKey:key];
+                [FBPPrefs.shared commit];
+            }
+            [weakSelf refresh];
+        }]];
+    }
+    [self showStudioSheet:sheet from:sender];
+}
+- (NSArray<NSString *> *)effectNames {
+    return @[@"Hoa anh đào 🌸",@"Cánh hoa",@"Trái tim 🩷",@"Hoa hỗn hợp",@"Tuyết ❄️",@"Lá phong 🍁",@"Ngôi sao ⭐"];
+}
+- (void)chooseEffect:(UIButton *)sender {
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Kiểu hiệu ứng" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    NSArray<NSString *> *names=[self effectNames];
+    for (NSUInteger i=0;i<names.count;i++) [sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        [FBPPrefs.shared setDouble:i forKey:@"lemSakuraFlowerStyle"]; [FBPPrefs.shared commit]; [weakSelf refresh];
+    }]];
+    [self showStudioSheet:sheet from:sender];
+}
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated]; __weak typeof(self) weakSelf=self;
     self.previewTimer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *timer){ [weakSelf refresh]; }];
@@ -1266,11 +1368,23 @@ static UIImage *LEMIconDecode(NSURL *url) {
 - (void)doneField:(UITextField *)f { [f resignFirstResponder]; }
 - (void)saveField:(UITextField *)f {
     NSString *value=[f.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (f==self.hexField) {
-        NSString *raw=[value hasPrefix:@"#"] ? [value substringFromIndex:1] : value;
-        NSScanner *scan=[NSScanner scannerWithString:raw]; unsigned int rgb=0;
-        if (raw.length!=6 || ![scan scanHexInt:&rgb] || !scan.isAtEnd) value=[FBPPrefs.shared stringForKey:@"lemStudioColor"] ?: @"#FF79B0";
-        else value=[NSString stringWithFormat:@"#%06X",rgb];
+    if (f==self.hexField || f==self.baseField || f==self.cardField) {
+        BOOL surface=(f!=self.hexField);
+        NSString *valid=LEMThemeHex(value);
+        if (!valid || (surface && !LEMThemeDarkHex(valid))) {
+            f.text=[FBPPrefs.shared stringForKey:f.accessibilityIdentifier];
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Màu chưa hợp lệ"
+                message:surface?@"Nhập màu HEX 6 ký tự, nền tối (mỗi kênh RGB tối đa 60 hex) để chữ trắng dễ đọc.":@"Nhập mã HEX 6 ký tự, ví dụ #F58AB3."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            if (!self.presentedViewController && self.view.window) [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+        value=valid;
+        if (![[FBPPrefs.shared stringForKey:f.accessibilityIdentifier] isEqualToString:value]) {
+            [FBPPrefs.shared setString:@"Custom" forKey:@"lemThemeName"];
+            [FBPPrefs.shared setBool:YES forKey:@"lemStudioSakura"]; self.themeSwitch.on=YES;
+        }
     } else if (f==self.nameField && (!value.length || value.length>24)) value=@"lembook";
     else if (f==self.sequenceField && value.length>256) value=@"🐰 🌸 🦋 💖";
     f.text=value; [FBPPrefs.shared setString:value forKey:f.accessibilityIdentifier]; [FBPPrefs.shared commit]; [self refresh];
@@ -1279,6 +1393,13 @@ static UIImage *LEMIconDecode(NSURL *url) {
 - (void)sliders:(id)sender { (void)sender; [FBPPrefs.shared setDouble:self.motion.selectedSegmentIndex forKey:@"lemStudioMotion"]; [FBPPrefs.shared setDouble:self.speed.value forKey:@"lemStudioSpeed"]; [FBPPrefs.shared setDouble:self.glass.value forKey:@"lemGlassTransparency"]; [FBPPrefs.shared commit]; [self refresh]; }
 - (void)refresh {
     self.view.backgroundColor=FBPPanelColor();
+    self.themeSample.backgroundColor=LEMThemeSurface(1);
+    NSString *name=[FBPPrefs.shared stringForKey:@"lemThemeName"] ?: @"Sakura";
+    UIButtonConfiguration *themeCfg=self.themePicker.configuration; themeCfg.title=[@"Chủ đề: " stringByAppendingString:name]; themeCfg.baseForegroundColor=LEMStudioColor(); self.themePicker.configuration=themeCfg;
+    UIButtonConfiguration *effectCfg=self.effectPicker.configuration;
+    NSInteger effect=MAX(0,MIN(6,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
+    effectCfg.title=[self effectNames][effect]; effectCfg.baseForegroundColor=LEMStudioColor(); self.effectPicker.configuration=effectCfg;
+    self.themeSwitch.onTintColor=LEMStudioColor();
     UIColor *color=LEMStudioColor(); self.brandPreview.text=[FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
     self.brandPreview.textColor=color; self.glassPreview.backgroundColor=[color colorWithAlphaComponent:(1-self.glass.value)*0.24];
     self.glassValue.text=[NSString stringWithFormat:@"Độ trong suốt của kính: %.0f%%",self.glass.value*100];
