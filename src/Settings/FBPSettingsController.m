@@ -1005,6 +1005,12 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
 @property(nonatomic,strong) NSArray<NSDictionary *> *models;
 @property(nonatomic,strong) UISegmentedControl *palette;
 @property(nonatomic,strong) UISlider *sizeSlider;
+@property(nonatomic,strong) UISlider *gapSlider;
+@property(nonatomic,strong) UISlider *verticalSlider;
+@property(nonatomic,strong) UILabel *gapLabel;
+@property(nonatomic,strong) UILabel *verticalLabel;
+@property(nonatomic,strong) UIStackView *badgeLine;
+@property(nonatomic,strong) UILabel *previewName;
 @property(nonatomic,strong) UISwitch *glowSwitch;
 @property(nonatomic,strong) UISwitch *profileSwitch;
 @property(nonatomic,strong) UITextField *profileName;
@@ -1087,6 +1093,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     UILabel *name = [self label:@"Hồ sơ mẫu" size:17 bold:YES];
     [name setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [line addArrangedSubview:name];
+    self.badgeLine = line;
+    self.previewName = name;
     self.badgeView = [[UIImageView alloc] init];
     self.badgeView.contentMode = UIViewContentModeScaleAspectFit;
     self.badgeWidth = [self.badgeView.widthAnchor constraintEqualToConstant:20];
@@ -1139,6 +1147,22 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.sizeSlider.maximumValue = 30;
     [self.sizeSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:self.sizeSlider];
+    self.gapLabel = [self label:@"Khoảng cách ngang" size:16 bold:YES];
+    [stack addArrangedSubview:self.gapLabel];
+    self.gapSlider = [[UISlider alloc] init];
+    self.gapSlider.minimumValue = 0;
+    self.gapSlider.maximumValue = 32;
+    self.gapSlider.accessibilityLabel = @"Khoảng cách ngang";
+    [self.gapSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:self.gapSlider];
+    self.verticalLabel = [self label:@"Căn cao thấp" size:16 bold:YES];
+    [stack addArrangedSubview:self.verticalLabel];
+    self.verticalSlider = [[UISlider alloc] init];
+    self.verticalSlider.minimumValue = -12;
+    self.verticalSlider.maximumValue = 12;
+    self.verticalSlider.accessibilityLabel = @"Căn cao thấp";
+    [self.verticalSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:self.verticalSlider];
     UIStackView *glow = [[UIStackView alloc] init];
     glow.alignment = UIStackViewAlignmentCenter;
     [glow addArrangedSubview:[self label:@"Phát sáng nhẹ" size:16 bold:NO]];
@@ -1153,7 +1177,7 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [reset addTarget:self action:@selector(resetPreview) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:reset];
     [stack addArrangedSubview:[self label:@"Trang trí tên trên máy này (Beta)" size:17 bold:YES]];
-    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Biểu tượng cạnh tên có chữ LEM, không phải xác minh Meta. Các mẫu tích dùng dấu tích tròn riêng của LEM." size:13 bold:NO];
+    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Căn khoảng cách và độ cao bằng hai thanh trượt. Icon trang trí không có chữ LEM; dấu tích có nhãn Demo, không phải xác minh Meta." size:13 bold:NO];
     hint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:hint];
     self.profileName = [[UITextField alloc] init];
@@ -1175,6 +1199,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.palette.selectedSegmentIndex = MAX(0, MIN(4, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
     self.sizeSlider.value = MAX(12, MIN(30, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     self.glowSwitch.on = FBPEnabled(@"lemBadgePreviewGlow");
+    self.gapSlider.value = MAX(0, MIN(32, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
+    self.verticalSlider.value = MAX(-12, MIN(12, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
     [self refreshPreview];
 }
 - (UIColor *)colorForValue:(unsigned int)value {
@@ -1191,6 +1217,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     [FBPPrefs.shared setDouble:self.palette.selectedSegmentIndex forKey:@"lemBadgePreviewPalette"];
     [FBPPrefs.shared setDouble:self.sizeSlider.value forKey:@"lemBadgePreviewSize"];
     [FBPPrefs.shared setBool:self.glowSwitch.on forKey:@"lemBadgePreviewGlow"];
+    [FBPPrefs.shared setDouble:roundf(self.gapSlider.value) forKey:@"lemBadgeGap"];
+    [FBPPrefs.shared setDouble:roundf(self.verticalSlider.value) forKey:@"lemBadgeVertical"];
     // Store local preview settings only. No global appearance-change broadcast.
     [self refreshPreview];
 }
@@ -1206,6 +1234,8 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.selected = 0;
     self.palette.selectedSegmentIndex = 0;
     self.sizeSlider.value = 19;
+    self.gapSlider.value = 14;
+    self.verticalSlider.value = 0;
     self.glowSwitch.on = NO;
     [self changed:nil];
 }
@@ -1227,6 +1257,12 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
     self.badgeView.layer.shadowOffset = CGSizeZero;
     self.selectionLabel.text = [NSString stringWithFormat:@"DEMO • %@ • Không xác minh",model[@"title"]];
     self.sizeLabel.text = [NSString stringWithFormat:@"Kích thước: %.0f pt",size];
+    CGFloat gap = roundf(self.gapSlider.value);
+    CGFloat vertical = roundf(self.verticalSlider.value);
+    self.gapLabel.text = [NSString stringWithFormat:@"Khoảng cách ngang: %.0f pt",gap];
+    self.verticalLabel.text = [NSString stringWithFormat:@"Căn cao thấp: %+.0f pt",vertical];
+    [self.badgeLine setCustomSpacing:gap afterView:self.previewName];
+    self.badgeView.transform = CGAffineTransformMakeTranslation(0, vertical);
     for (UIButton *button in self.choices) {
         button.layer.cornerRadius = 10;
         button.layer.borderWidth = button.tag == self.selected ? 2 : 0;
