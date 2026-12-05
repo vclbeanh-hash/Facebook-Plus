@@ -76,11 +76,21 @@ static void LEMMarkSurface(UIView *view, BOOL enabled) {
     objc_setAssociatedObject(view, @selector(lemGlassSurfaceMarker),
         enabled ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static void LEMApplyGlass(UIView *bar) {
+static UIVisualEffect *LEMTabEffect(BOOL pure) {
+#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if (@available(iOS 26.0, *)) {
+        UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
+            pure ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
+        return effect;
+    }
+#endif
+    return [UIBlurEffect effectWithStyle:pure ? UIBlurEffectStyleSystemUltraThinMaterial : UIBlurEffectStyleSystemThinMaterial];
+}
+static char kLEMEffectStyle;
+static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     if (!bar || !NSThread.isMainThread) return;
     UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kLEMGlassView);
     UIView *tint = objc_getAssociatedObject(bar, &kLEMGlassTint);
-    BOOL enabled = LEMGlassEnabled();
     LEMMarkSurface(bar, enabled);
     if (!enabled) {
         if (glass) {
@@ -96,7 +106,10 @@ static void LEMApplyGlass(UIView *bar) {
     if (CGRectIsEmpty(bar.bounds)) return;
     if (!glass) {
         objc_setAssociatedObject(bar, &kLEMOriginalBackground, bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+        BOOL pure = FBPEnabled(@"lemPureGlass");
+        glass = [[UIVisualEffectView alloc] initWithEffect:nativeTab ? LEMTabEffect(pure) :
+                 [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass.userInteractionEnabled = NO;
         glass.accessibilityElementsHidden = YES;
         glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -115,8 +128,67 @@ static void LEMApplyGlass(UIView *bar) {
     glass.layer.cornerCurve = kCACornerCurveContinuous;
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
     BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    tint.backgroundColor = [(dark ? UIColor.blackColor : UIColor.whiteColor) colorWithAlphaComponent:1.0 - transparency];
+    BOOL pure = FBPEnabled(@"lemPureGlass");
+    if (nativeTab && [objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
+        glass.effect = LEMTabEffect(pure);
+        objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    tint.backgroundColor = [(dark ? UIColor.blackColor : UIColor.whiteColor)
+        colorWithAlphaComponent:(1.0 - transparency) * (pure && nativeTab ? 0.15 : 0.45)];
 }
+static void LEMApplyGlass(UIView *bar) {
+    LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
+}
+
+// Hide only identifiable optional tab controls, not arbitrary children or
+// primary navigation. Keep selection visible and restore our own changes.
+static char kLEMTabHidden;
+static NSString *LEMTabPreference(UIView *item) {
+    NSString *name = item.accessibilityIdentifier.lowercaseString ?: @"";
+    NSString *label = [item.accessibilityLabel.lowercaseString
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    BOOL tabIdentifier = [name containsString:@"tab"];
+    if ((tabIdentifier && [name containsString:@"reels"]) ||
+        [@[@"reels", @"thước phim"] containsObject:label]) return @"lemHideReelsTab";
+    if ((tabIdentifier && [name containsString:@"group"]) ||
+        [@[@"groups", @"nhóm"] containsObject:label]) return @"lemHideGroupsTab";
+    if ((tabIdentifier && [name containsString:@"marketplace"]) ||
+        [label isEqualToString:@"marketplace"]) return @"lemHideMarketplaceTab";
+    if ((tabIdentifier && [name containsString:@"friend"]) ||
+        [@[@"friends", @"bạn bè"] containsObject:label]) return @"lemHideFriendsTab";
+    return nil;
+}
+static void LEMApplyCustomTabs(UIView *bar) {
+    if (!bar || !NSThread.isMainThread) return;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:bar.subviews];
+    NSUInteger visited = 0;
+    while (queue.count && visited++ < 100) {
+        UIView *item = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if ([item isKindOfClass:UIVisualEffectView.class]) continue;
+        NSString *className = NSStringFromClass(item.class);
+        BOOL tabClass = [className containsString:@"TabBarItem"] ||
+                        [className containsString:@"TabItem"] ||
+                        [className containsString:@"TabBarButton"];
+        BOOL stackItem = [item.superview isKindOfClass:UIStackView.class] &&
+            [((UIStackView *)item.superview).arrangedSubviews containsObject:item];
+        BOOL candidate = tabClass || (stackItem && [item isKindOfClass:UIControl.class]);
+        NSString *key = candidate ? LEMTabPreference(item) : nil;
+        BOOL selected = (item.accessibilityTraits & UIAccessibilityTraitSelected) != 0 ||
+            ([item isKindOfClass:UIControl.class] && ((UIControl *)item).selected);
+        NSNumber *previous = objc_getAssociatedObject(item, &kLEMTabHidden);
+        BOOL hide = key.length && FBPEnabled(key) && !selected;
+        if (hide) {
+            if (!previous) objc_setAssociatedObject(item, &kLEMTabHidden, @(item.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!item.hidden) item.hidden = YES;
+        } else if (previous) {
+            item.hidden = previous.boolValue;
+            objc_setAssociatedObject(item, &kLEMTabHidden, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (!candidate || !key) [queue addObjectsFromArray:item.subviews];
+    }
+}
+
 
 #pragma mark - Tab bar
 
@@ -129,6 +201,7 @@ static void LEMApplyGlass(UIView *bar) {
     %orig;
     FBPAttachSettingsGesture(self);
     LEMApplyGlass((UIView *)self);
+    LEMApplyCustomTabs((UIView *)self);
 }
 
 %end
@@ -193,7 +266,8 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     }
 
     if (!glass) {
-        UIVisualEffect *effect = [[glassClass alloc] init];
+        BOOL pure = FBPEnabled(@"lemPureGlass");
+        UIVisualEffect *effect = LEMTabEffect(pure);
         if (![effect isKindOfClass:UIVisualEffect.class]) return;
         objc_setAssociatedObject(capsule, kFBPSavedBarFill,
                                  capsule.backgroundColor ?: (id)NSNull.null,
@@ -205,6 +279,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
             bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass = [[UIVisualEffectView alloc] initWithEffect:effect];
         glass.tag = kFBPTabBarGlassTag;
+        objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass.userInteractionEnabled = NO;
         glass.autoresizingMask =
             UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -216,8 +291,14 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     capsule.layer.borderWidth = 0.0;
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
     BOOL dark = capsule.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    BOOL pure = FBPEnabled(@"lemPureGlass");
+    if ([objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
+        glass.effect = LEMTabEffect(pure);
+        objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     glass.contentView.backgroundColor =
-        [(dark ? UIColor.blackColor : UIColor.whiteColor) colorWithAlphaComponent:(1.0 - transparency) * 0.45];
+        [(dark ? UIColor.blackColor : UIColor.whiteColor)
+            colorWithAlphaComponent:(1.0 - transparency) * (pure ? 0.12 : 0.45)];
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -233,6 +314,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     %orig;
     FBPAttachSettingsGesture(self);
     FBPApplyTabBarGlass((UIView *)self);
+    LEMApplyCustomTabs((UIView *)self);
 }
 
 %end
@@ -244,11 +326,32 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     %orig;
     FBPAttachSettingsGesture(self);
     LEMApplyGlass((UIView *)self);
+    LEMApplyCustomTabs((UIView *)self);
 }
 
 %end
 
 %end // FBPLiquidTabBar
+
+// Comment glass: apply only to a recognizable presented comment controller.
+// Keep the content cells, editor, keyboard and touch routing intact.
+%group LEMCommentGlass
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!self.isViewLoaded || !self.view.window) return;
+    NSString *name = NSStringFromClass(self.class).lowercaseString;
+    if (![name hasPrefix:@"fb"] || ![name containsString:@"comment"]) return;
+    UIViewController *host = self.navigationController ?: self;
+    if (!host.presentingViewController) return;
+    UIView *surface = self.view;
+    if (!surface || [surface isKindOfClass:UIScrollView.class]) return;
+    BOOL enabled = LEMGlassEnabled() && FBPEnabled(@"lemGlassComments");
+    // Only the controller surface, not individual cells.
+    LEMApplyGlassOption(surface, enabled, NO);
+}
+%end
+%end
 
 // The tab bar slides away as the user scrolls; the toast stack follows it so a
 // progress pill never sits over content or floats in empty space.
@@ -503,6 +606,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 #pragma mark - Init
 
 void FBPInitChromeHooks(void) {
+    FBP_ONCE(gLEMCommentGlass) { %init(LEMCommentGlass); }
     if (objc_getClass("FBTabBarContainerView") ||
         objc_getClass("FBTabBarItemDefaultView")) {
         FBP_ONCE(gTabBar) { %init(FBPTabBar); }
