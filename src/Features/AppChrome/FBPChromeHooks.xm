@@ -1006,8 +1006,17 @@ static BOOL FBPIsWordmarkView(UIView *candidate) {
         [identifier.lowercaseString containsString:@"wordmark"]) {
         return YES;
     }
-    if (![candidate isKindOfClass:UIImageView.class]) return NO;
-    if (![candidate.accessibilityLabel isEqualToString:@"Facebook"]) return NO;
+    NSString *className=NSStringFromClass(candidate.class).lowercaseString;
+    NSString *label=candidate.accessibilityLabel.lowercaseString;
+    BOOL logoClass=[className containsString:@"wordmark"] ||
+        [className containsString:@"facebooklogo"];
+    BOOL exactLabel=[label isEqualToString:@"facebook"];
+    BOOL labelText=[candidate isKindOfClass:UILabel.class] &&
+        [((UILabel *)candidate).text.lowercaseString isEqualToString:@"facebook"];
+    if ([candidate isKindOfClass:UIControl.class]) return NO;
+    if (!(logoClass || labelText || (exactLabel && ([candidate isKindOfClass:UIImageView.class] ||
+        [className containsString:@"image"] || [className containsString:@"text"] ||
+        [className containsString:@"logo"])))) return NO;
     CGSize size = candidate.bounds.size;
     return size.width > size.height && size.height > 0 && size.height <= 60;
 }
@@ -1139,7 +1148,24 @@ static void LEMRefreshWordmark(UIWindow *window) {
     if (logo) LEMStudioBrand(logo);
     else {
         static CFAbsoluteTime lastLog=0;
-        if (now-lastLog>15) {lastLog=now; FBPTraceLine(@"[LEM Studio] wordmark not found in visible header");}
+        if (now-lastLog>15) {
+            lastLog=now;
+            NSMutableArray<NSString *> *candidates=[NSMutableArray array];
+            NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
+            for (NSUInteger i=0;i<queue.count && i<1200 && candidates.count<12;i++) {
+                UIView *v=queue[i];
+                if (v.hidden) continue;
+                [queue addObjectsFromArray:v.subviews];
+                CGRect r=[v convertRect:v.bounds toView:window];
+                if (CGRectGetMinY(r)<window.safeAreaInsets.top-12 ||
+                    CGRectGetMaxY(r)>window.safeAreaInsets.top+100 ||
+                    r.size.width<55 || r.size.width>CGRectGetWidth(window.bounds)*0.76 ||
+                    r.size.height<10 || r.size.height>64 || r.size.width<r.size.height*1.65) continue;
+                [candidates addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f match=%d",
+                    NSStringFromClass(v.class),r.size.width,r.size.height,FBPIsWordmarkView(v)]];
+            }
+            FBPTraceLine(@"[LEM Studio] wordmark not found; header candidates=%@",[candidates componentsJoinedByString:@"; "]);
+        }
     }
 }
 static CFAbsoluteTime gFBPWordmarkSearchedAt = 0;
