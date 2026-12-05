@@ -30,6 +30,8 @@
 /// Cached, refreshed on the settings-changed notification: the hot path must
 /// not touch NSUserDefaults.
 static BOOL gOLEDEnabled = NO;
+static BOOL gLEMSakura = NO;
+static BOOL gLEMPaletteChanged = NO;
 
 /// Whether the faint post separators stay visible: on keeps cards separated on
 /// black, off blacks the hairlines out too.
@@ -40,7 +42,10 @@ static void FBPGreyDiagSwitch(BOOL on);
 #endif
 
 static void FBPRefreshOLED(void) {
-    gOLEDEnabled = FBPEnabled(FBPKeyOLED);
+    BOOL sakura = FBPEnabled(@"lemStudioEnabled") && FBPEnabled(@"lemStudioSakura");
+    if (sakura != gLEMSakura) gLEMPaletteChanged = YES;
+    gLEMSakura = sakura;
+    gOLEDEnabled = sakura || FBPEnabled(FBPKeyOLED);
     gOLEDDividers = FBPEnabled(FBPKeyOLEDDividers);
 #if FBP_DIAG
     FBPGreyDiagSwitch(FBPEnabled(FBPKeyOLEDGreyDiag));
@@ -235,11 +240,47 @@ static UIColor *FBPResolve(UIColor *color) {
 static const CGFloat kFBPBgMaxLuma    = 0.30;   // #46484B, the search field fill
 static const CGFloat kFBPBgMaxChroma  = 0.05;   // near-neutral only (FB greys are ~neutral)
 
+// Use fixed shades so they are recognizable after a layer has been painted.
+// The existing restoration machinery keeps the original Facebook colors.
+static UIColor *LEMSakuraShade(NSInteger level) {
+    static NSArray<UIColor *> *shades;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shades = @[
+            [UIColor colorWithRed:22.0/255 green:14.0/255 blue:24.0/255 alpha:1],
+            [UIColor colorWithRed:37.0/255 green:25.0/255 blue:37.0/255 alpha:1],
+            [UIColor colorWithRed:51.0/255 green:33.0/255 blue:47.0/255 alpha:1]
+        ];
+    });
+    return shades[MAX(0,MIN(2,level))];
+}
+static UIColor *LEMSurfaceBase(void) {
+    return gLEMSakura ? LEMSakuraShade(0) : UIColor.blackColor;
+}
+static BOOL LEMIsSakuraShade(CGFloat r, CGFloat g, CGFloat b) {
+    if (!gLEMSakura) return NO;
+    for (NSInteger i=0;i<3;i++) {
+        CGFloat rr=0,gg=0,bb=0,aa=0;
+        [LEMSakuraShade(i) getRed:&rr green:&gg blue:&bb alpha:&aa];
+        if (fabs(r-rr)<0.004 && fabs(g-gg)<0.004 && fabs(b-bb)<0.004) return YES;
+    }
+    return NO;
+}
+static UIColor *LEMSurfacePaint(UIColor *source, CGFloat alpha) {
+    if (!gLEMSakura) return [UIColor colorWithWhite:0 alpha:alpha];
+    CGFloat r=0,g=0,b=0,a=0,w=0;
+    UIColor *resolved=FBPResolve(source);
+    if (![resolved getRed:&r green:&g blue:&b alpha:&a] && [resolved getWhite:&w alpha:&a]) r=g=b=w;
+    CGFloat luma=0.299*r+0.587*g+0.114*b;
+    NSInteger level=luma>=0.19?2:(luma>=0.12?1:0);
+    if (LEMSakuraShade(0) && LEMIsSakuraShade(r,g,b)) return [resolved colorWithAlphaComponent:alpha];
+    return [LEMSakuraShade(level) colorWithAlphaComponent:alpha];
+}
 static BOOL FBPColorIsDark(UIColor *color) {
     if (!color) return NO;
     CGFloat r = 0, g = 0, b = 0, a = 0;
     if ([color getRed:&r green:&g blue:&b alpha:&a]) {
-        if (a < 0.2) return NO;
+        if (a < 0.2 || LEMIsSakuraShade(r,g,b)) return NO;
         CGFloat mx = MAX(r, MAX(g, b)), mn = MIN(r, MIN(g, b));
         CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
         return (mx - mn) < kFBPBgMaxChroma && luma < kFBPBgMaxLuma;
@@ -288,11 +329,11 @@ static BOOL FBPViewIsLight(UIView *view) {
 /// translucent, or it becomes a solid curtain behind every popup.
 static UIColor *FBPBlackKeepingAlpha(UIColor *color) {
     CGFloat alpha = color ? CGColorGetAlpha(color.CGColor) : 1.0;
-    return [UIColor colorWithWhite:0.0 alpha:alpha];
+    return LEMSurfacePaint(color,alpha);
 }
 static CGColorRef FBPBlackCGKeepingAlpha(CGColorRef cg) {
     CGFloat alpha = cg ? CGColorGetAlpha(cg) : 1.0;
-    return [UIColor colorWithWhite:0.0 alpha:alpha].CGColor;
+    return LEMSurfacePaint(cg ? [UIColor colorWithCGColor:cg] : nil,alpha).CGColor;
 }
 
 /// Black while the appearance is Dark, @c original the moment it is not.
@@ -525,13 +566,13 @@ static UIColor *FBPDividerColor(void) {
     static UIColor *color = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ color = [UIColor colorWithWhite:1.0 alpha:kFBPDividerAlpha]; });
-    return color;
+    return gLEMSakura ? [UIColor colorWithRed:245.0/255 green:138.0/255 blue:179.0/255 alpha:0.18] : color;
 }
 
 /// Faint white with the dividers toggle on, solid black with it off. Either way
 /// the original is saved first.
 static UIColor *FBPDividerPaint(void) {
-    return gOLEDDividers ? FBPDividerColor() : UIColor.blackColor;
+    return gOLEDDividers ? FBPDividerColor() : LEMSurfaceBase();
 }
 
 /// YES for a separator to lighten rather than blacken: FBLineComponentInternal
@@ -704,12 +745,12 @@ static void FBPBlackNavigationBar(UINavigationBar *bar) {
     FBPSaveNavBar(bar);
     FBPMarkTouched(bar);
     bar.translucent = NO;
-    bar.barTintColor = UIColor.blackColor;
-    bar.backgroundColor = UIColor.blackColor;
+    bar.barTintColor = LEMSurfaceBase();
+    bar.backgroundColor = LEMSurfaceBase();
     if (@available(iOS 13.0, *)) {
         UINavigationBarAppearance *appearance = [[UINavigationBarAppearance alloc] init];
         [appearance configureWithOpaqueBackground];
-        appearance.backgroundColor = UIColor.blackColor;
+        appearance.backgroundColor = LEMSurfaceBase();
         appearance.backgroundEffect = nil;
         appearance.shadowColor = UIColor.clearColor;
         appearance.shadowImage = [[UIImage alloc] init];
@@ -722,16 +763,16 @@ static void FBPBlackNavigationBar(UINavigationBar *bar) {
         if ([NSStringFromClass(sub.class) containsString:@"BarBackground"]) {
             FBPSaveViewBG(sub, sub.backgroundColor);
             FBPMarkTouched(sub);
-            sub.backgroundColor = UIColor.blackColor;
+            sub.backgroundColor = LEMSurfaceBase();
             for (UIView *inner in sub.subviews) {
                 FBPSaveViewBG(inner, inner.backgroundColor);
                 FBPMarkTouched(inner);
-                inner.backgroundColor = UIColor.blackColor;
+                inner.backgroundColor = LEMSurfaceBase();
                 if ([inner isKindOfClass:UIVisualEffectView.class]) {
                     UIView *content = ((UIVisualEffectView *)inner).contentView;
                     FBPSaveViewBG(content, content.backgroundColor);
                     FBPMarkTouched(content);
-                    content.backgroundColor = UIColor.blackColor;
+                    content.backgroundColor = LEMSurfaceBase();
                 }
             }
         }
@@ -760,8 +801,8 @@ static void FBPApplyHeaderTree(UIView *view, int depth, BOOL active) {
                 // Reverted as a view of its own, so it needs its own flag;
                 // marking only its host makes the revert return early.
                 FBPMarkTouched(content);
-                sub.backgroundColor = UIColor.blackColor;
-                content.backgroundColor = UIColor.blackColor;
+                sub.backgroundColor = LEMSurfaceBase();
+                content.backgroundColor = LEMSurfaceBase();
                 FBPApplySublayers(sub.layer, YES);
             } else {
                 FBPRestoreViewBG(sub);
@@ -1596,6 +1637,21 @@ static void FBPSweepAppearance(void) {
     }
 
     BOOL active = FBPOLEDActive();
+    if (gLEMPaletteChanged) {
+        gLEMPaletteChanged = NO;
+        // Restore saved source colors before repainting with the other palette.
+        // No continuous full-tree scan when the palette is unchanged.
+        NSHashTable<UIView *> *registry=FBPTouchedViews();
+        NSArray<UIView *> *snapshot;
+        @synchronized (registry) { snapshot=registry.allObjects; }
+        BOOL prior=gFBPRestoring; gFBPRestoring=YES;
+        for (UIView *view in snapshot) {
+            if ([view isKindOfClass:UINavigationBar.class]) FBPRestoreNavBar((UINavigationBar *)view);
+            FBPApplyView(view,NO);
+        }
+        gFBPRestoring=prior;
+        gFBPSweepBudget=3;
+    }
     if (active != gFBPLastSweptActive) {
         gFBPLastSweptActive = active;
         gFBPSweepBudget = 3;
@@ -1754,6 +1810,7 @@ void FBPInitOLEDHooks(void) {
                     usingBlock:^(NSNotification *note) {
             FBPRefreshOLED();
             FBPOLEDLogState("settings-changed");
+            if (gLEMPaletteChanged) FBPSweepAppearance();
             FBPNudgeOLEDRelayout();
         }];
 
