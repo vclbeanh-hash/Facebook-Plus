@@ -62,6 +62,54 @@ static void FBPAttachSettingsGesture(UIView *view) {
     [view addGestureRecognizer:gesture];
 }
 
+
+// LEM: local tab appearance overlay. Preserve native controls and gestures.
+static char kLEMGlassView;
+static char kLEMGlassTint;
+static char kLEMOriginalBackground;
+static void LEMApplyGlass(UIView *bar) {
+    if (!bar || !NSThread.isMainThread) return;
+    UIVisualEffectView *glass = objc_getAssociatedObject(bar, &kLEMGlassView);
+    UIView *tint = objc_getAssociatedObject(bar, &kLEMGlassTint);
+    BOOL enabled = FBPEnabled(@"lemGlassEnabled") &&
+        !UIAccessibilityIsReduceTransparencyEnabled() &&
+        !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled);
+    if (!enabled) {
+        if (glass) {
+            id old = objc_getAssociatedObject(bar, &kLEMOriginalBackground);
+            bar.backgroundColor = old == NSNull.null ? nil : old;
+            [glass removeFromSuperview];
+            objc_setAssociatedObject(bar, &kLEMGlassView, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(bar, &kLEMGlassTint, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(bar, &kLEMOriginalBackground, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    if (CGRectIsEmpty(bar.bounds)) return;
+    if (!glass) {
+        objc_setAssociatedObject(bar, &kLEMOriginalBackground, bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        glass.userInteractionEnabled = NO;
+        glass.accessibilityElementsHidden = YES;
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glass.clipsToBounds = YES;
+        tint = [[UIView alloc] initWithFrame:glass.bounds];
+        tint.userInteractionEnabled = NO;
+        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [glass.contentView addSubview:tint];
+        [bar insertSubview:glass atIndex:0];
+        objc_setAssociatedObject(bar, &kLEMGlassView, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kLEMGlassTint, tint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (bar.backgroundColor != UIColor.clearColor) bar.backgroundColor = UIColor.clearColor;
+    if (!CGRectEqualToRect(glass.frame, bar.bounds)) glass.frame = bar.bounds;
+    glass.layer.cornerRadius = MIN(24.0, CGRectGetHeight(bar.bounds) / 2.0);
+    glass.layer.cornerCurve = kCACornerCurveContinuous;
+    CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
+    BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    tint.backgroundColor = [(dark ? UIColor.blackColor : UIColor.whiteColor) colorWithAlphaComponent:1.0 - transparency];
+}
+
 #pragma mark - Tab bar
 
 %group FBPTabBar
@@ -72,6 +120,7 @@ static void FBPAttachSettingsGesture(UIView *view) {
     FBPTraceFire("chrome.FBTabBarContainerView.layoutSubviews");
     %orig;
     FBPAttachSettingsGesture(self);
+    LEMApplyGlass((UIView *)self);
 }
 
 %end
@@ -162,6 +211,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     FBPTraceFire("chrome.FBFloatingTabBar.layoutSubviews");
     %orig;
     FBPAttachSettingsGesture(self);
+    LEMApplyGlass((UIView *)self);
     FBPApplyTabBarGlass(self);
 }
 
@@ -173,6 +223,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     FBPTraceFire("chrome.FBNativeTabBar.layoutSubviews");
     %orig;
     FBPAttachSettingsGesture(self);
+    LEMApplyGlass((UIView *)self);
 }
 
 %end
@@ -408,14 +459,11 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 
     BOOL result = %orig;
 
-    [FBPWelcomeController presentIfNeeded];
+    // LEM: no welcome popup.
 
     // Check GitHub for a newer release a few seconds in, once the UI has settled
     // (silent unless a newer version the user hasn't seen is available).
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [FBPUpdateChecker checkOnLaunch];
-    });
+    // LEM: no automatic upstream update prompt.
 
     // Facebook's chrome is not up yet at this point; give it a moment before
     // looking for the settings button.
