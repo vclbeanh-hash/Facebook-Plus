@@ -1267,7 +1267,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
         @[@"Matcha",@"#101B13",@"#203326",@"#A6C98A"],
         @[@"Snow",@"#111D2D",@"#20334A",@"#D4EAFF"],
         @[@"Crimson",@"#1C0B10",@"#321820",@"#FF526E"],
-        @[@"Noel 🎄",@"#0D2019",@"#382025",@"#F1D08A"]
+        @[@"Noel 🎄",@"#210C0F",@"#38161B",@"#F1D08A"]
     ];
 }
 - (void)addThemeControls {
@@ -1287,7 +1287,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.cardField=[self field:@"Màu bài viết & menu · HEX" key:@"lemThemeCard" fallback:@"#251925"];
     self.hexField=[self field:@"Màu nhấn · HEX" key:@"lemStudioColor" fallback:@"#F58AB3"];
     [self.stack addArrangedSubview:[self studioButton:@"Lưu / tải bộ màu cá nhân" action:@selector(themeLibrary:)]];
-    self.christmasNote=[self label:@"🎄 Noel: kính viền vàng, đèn nhỏ dưới logo, tuyết trắng và quà rơi. Chọn Noel sẽ bật hiệu ứng, mật độ 30 và kính; có thể chỉnh lại trong các tab."];
+    self.christmasNote=[self label:@"🎄 Christmas Night: đỏ rượu vang, mũ Noel, dây đèn ấm, tuyết đọng trên kính và quà rơi. Chọn Noel sẽ bật hiệu ứng, mật độ 30 và kính."];
     self.christmasNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:self.christmasNote];
     UILabel *note=[self label:@"Chủ đề dùng bảng màu tối để chữ dễ đọc. Chọn preset hoặc nhập màu HEX riêng. Chữ và hình ảnh gốc được giữ nguyên."];
     note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
