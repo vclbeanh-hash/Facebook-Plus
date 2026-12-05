@@ -1711,7 +1711,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=emptyCover;
         if (emptyCover) {
             CAGradientLayer *sky=[CAGradientLayer layer]; sky.frame=emptyCover.bounds;
-            sky.colors=@[(id)LEMThemeColor(@"#210709",0x210709).CGColor,(id)LEMThemeColor(@"#59191D",0x59191D).CGColor];
+            sky.colors=@[(__bridge id)LEMThemeColor(@"#210709",0x210709).CGColor,(__bridge id)LEMThemeColor(@"#59191D",0x59191D).CGColor];
             CALayer *scene=[CALayer layer]; scene.contents=(__bridge id)LEMChristmasMoonArt().CGImage;
             scene.contentsGravity=kCAGravityResizeAspect;
             CGFloat w=MIN(sky.bounds.size.width*0.7,sky.bounds.size.height*1.3);
