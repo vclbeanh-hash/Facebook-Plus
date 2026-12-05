@@ -904,7 +904,8 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPSwitchRow(@"lemGlassComments", @"Glass Comments (Beta)", @"Làm mờ nền khung bình luận tương thích", @"bubble.left.and.bubble.right"),
                 @{ kRowType:kTypeSlider, kRowKey:@"lemGlassTransparency", kRowTitle:@"Độ trong suốt", kRowIcon:@"slider.horizontal.3" },
                 FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm hiệu năng", @"Tắt kính khi dùng chế độ nguồn điện thấp", @"bolt.fill"),
-                FBPSwitchRow(FBPKeyOLED, FBPL(@"row.oled.title"), FBPL(@"row.oled.desc"), @"moon.fill"),
+                FBPSwitchRow(@"lemStudioSakura", @"Sakura Night", @"Thay nền OLED bằng hồng tím tối khi bật LEM Studio và chế độ tối iOS", @"moon.stars.fill"),
+                FBPSwitchRow(FBPKeyOLED, @"OLED đen (dự phòng)", @"Dùng khi Sakura Night tắt", @"moon.fill"),
                 FBPSwitchRow(FBPKeyOLEDDividers, FBPL(@"row.oleddividers.title"), FBPL(@"row.oleddividers.desc"), @"rectangle.split.1x2"),
             ]),
             FBPSection(nil, @[
@@ -1185,11 +1186,12 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self addSwitch:@"Bật LEM Studio" key:@"lemStudioEnabled"];
     [self addSwitch:@"Tên tùy chỉnh trong Facebook" key:@"lemStudioBranding"];
     self.nameField=[self field:@"Tên logo (tối đa 24 ký tự)" key:@"lemStudioBrand" fallback:@"lembook"];
+    [self addSwitch:@"Sakura Night • thay nền OLED" key:@"lemStudioSakura"];
     [self addSwitch:@"Pink Glass" key:@"lemStudioPink"];
     [self addSwitch:@"Bật kính lỏng" key:@"lemGlassEnabled"];
     self.hexField=[self field:@"Màu HEX (#FF79B0)" key:@"lemStudioColor" fallback:@"#FF79B0"];
     UIStackView *colors=[[UIStackView alloc] init]; colors.distribution=UIStackViewDistributionFillEqually; colors.spacing=8;
-    for (NSString *hex in @[@"#FFB7CE",@"#FF79B0",@"#FF2D85",@"#BF99FF",@"#E9B949",@"#168AFF"]) {
+    for (NSString *hex in @[@"#FFB7CE",@"#F58AB3",@"#FF2D85",@"#BF99FF",@"#E9B949",@"#168AFF"]) {
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; button.accessibilityIdentifier=hex;
         unsigned int rgb=0; [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
         button.backgroundColor=[UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
@@ -1237,6 +1239,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
 - (void)color:(UIButton *)button { self.hexField.text=button.accessibilityIdentifier; [self saveField:self.hexField]; }
 - (void)sliders:(id)sender { (void)sender; [FBPPrefs.shared setDouble:self.motion.selectedSegmentIndex forKey:@"lemStudioMotion"]; [FBPPrefs.shared setDouble:self.speed.value forKey:@"lemStudioSpeed"]; [FBPPrefs.shared setDouble:self.glass.value forKey:@"lemGlassTransparency"]; [FBPPrefs.shared commit]; [self refresh]; }
 - (void)refresh {
+    self.view.backgroundColor=FBPPanelColor();
     UIColor *color=LEMStudioColor(); self.brandPreview.text=[FBPPrefs.shared stringForKey:@"lemStudioBrand"] ?: @"lembook";
     self.brandPreview.textColor=color; self.glassPreview.backgroundColor=[color colorWithAlphaComponent:(1-self.glass.value)*0.24];
     self.glassValue.text=[NSString stringWithFormat:@"Độ trong suốt của kính: %.0f%%",self.glass.value*100];
