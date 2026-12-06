@@ -325,6 +325,169 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 
 %end // FBPNavLogoMovable
 
+#pragma mark - LEM personal profile decoration
+
+// Cosmetic local marker only. Never modify account verification or the text
+// model. Require the self-profile dashboard AND a nearby follower-count row.
+@interface FBPLEMProfileMarker : UILabel
+@end
+@implementation FBPLEMProfileMarker
+@end
+
+static __weak FBPLEMProfileMarker *gLEMProfileMarker;
+static void LEMClearProfileMarker(void) {
+    [gLEMProfileMarker removeFromSuperview];
+    gLEMProfileMarker = nil;
+}
+
+static NSString *LEMProfileText(id element) {
+    if ([element isKindOfClass:UILabel.class]) {
+        NSString *t = [(UILabel *)element text];
+        if (t.length) return t;
+    }
+    if ([element respondsToSelector:@selector(accessibilityLabel)]) {
+        id t = [element accessibilityLabel];
+        if ([t isKindOfClass:NSString.class]) return t;
+    }
+    return @"";
+}
+
+static CGRect LEMProfileRect(id element, UIWindow *window) {
+    if ([element isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)element;
+        return [label convertRect:[label textRectForBounds:label.bounds limitedToNumberOfLines:1] toView:window];
+    }
+    if ([element respondsToSelector:@selector(accessibilityFrame)]) {
+        CGRect f = [element accessibilityFrame];
+        if (!CGRectIsEmpty(f) && !CGRectIsInfinite(f))
+            return [window convertRect:f fromCoordinateSpace:window.screen.coordinateSpace];
+    }
+    return CGRectNull;
+}
+
+static void LEMRefreshProfileMarker(void) {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        LEMClearProfileMarker(); return;
+    }
+    UIWindow *window = [FBPToastWindow appKeyWindow];
+    if (!window || !window.rootViewController || window.rootViewController.presentedViewController) {
+        LEMClearProfileMarker(); return;
+    }
+    NSMutableArray *queue = [NSMutableArray arrayWithArray:window.subviews];
+    NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    NSMapTable *owners = [NSMapTable strongToWeakObjectsMapTable];
+    NSMutableArray<NSValue *> *followers = [NSMutableArray array];
+    NSMutableArray<NSValue *> *dashboards = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *headings = [NSMutableArray array];
+    CGFloat midX = CGRectGetMidX(window.bounds);
+    CGFloat height = CGRectGetHeight(window.bounds);
+    for (NSUInteger i = 0; i < queue.count && i < 1400; i++) {
+        id el = queue[i];
+        if ([seen containsObject:el] || [el isKindOfClass:FBPLEMProfileMarker.class]) continue;
+        [seen addObject:el];
+        UIView *view = [el isKindOfClass:UIView.class] ? (UIView *)el : nil;
+        if (view && (view.hidden || view.alpha < 0.05)) continue;
+        if (view && [NSStringFromClass(view.class) hasPrefix:@"FBPSettings"]) continue;
+        NSString *label = LEMProfileText(el);
+        NSString *lower = label.lowercaseString;
+        CGRect f = LEMProfileRect(el, window);
+        if (label.length && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f)) {
+            BOOL follower = ([lower containsString:@"người theo dõi"] && [lower containsString:@"đang theo dõi"]) ||
+                ([lower containsString:@"followers"] && [lower containsString:@"following"]);
+            BOOL dashboard = [lower isEqualToString:@"bảng điều khiển"] ||
+                [lower isEqualToString:@"professional dashboard"];
+            if (follower) [followers addObject:[NSValue valueWithCGRect:f]];
+            if (dashboard) [dashboards addObject:[NSValue valueWithCGRect:f]];
+            if (!follower && !dashboard && label.length <= 64 && ![label containsString:@"\n"] &&
+                f.size.height >= 17 && f.size.height <= 66 && f.size.width >= 36 &&
+                CGRectGetMidY(f) > 100 && CGRectGetMidY(f) < height * 0.65 &&
+                fabs(CGRectGetMidX(f) - midX) < 36) {
+                UIView *owner = view ?: [owners objectForKey:el];
+                if (owner && owner.window == window) {
+                    [headings addObject:@{@"rect":[NSValue valueWithCGRect:f], @"owner":owner, @"text":label}];
+                }
+            }
+        }
+        if (view) {
+            [queue addObjectsFromArray:view.subviews];
+            NSArray *elements = view.accessibilityElements;
+            if ([elements isKindOfClass:NSArray.class]) {
+                for (NSUInteger j = 0; j < MIN(elements.count, (NSUInteger)60); j++) {
+                    id child = elements[j];
+                    if (child == view) continue;
+                    [owners setObject:view forKey:child];
+                    [queue addObject:child];
+                }
+            }
+        }
+    }
+    NSDictionary *best = nil;
+    CGFloat bestScore = -CGFLOAT_MAX;
+    for (NSDictionary *heading in headings) {
+        CGRect f = [heading[@"rect"] CGRectValue];
+        for (NSValue *fv in followers) {
+            CGRect follow = fv.CGRectValue;
+            CGFloat delta = CGRectGetMidY(follow) - CGRectGetMidY(f);
+            if (delta < 12 || delta > 48 || fabs(CGRectGetMidX(follow)-midX) > 48) continue;
+            BOOL own = NO;
+            for (NSValue *dv in dashboards) {
+                CGFloat d = CGRectGetMidY(dv.CGRectValue)-CGRectGetMidY(follow);
+                if (d > 15 && d < 155) { own = YES; break; }
+            }
+            if (!own) continue;
+            CGFloat score = f.size.height * 2 - fabs(CGRectGetMidX(f)-midX) - fabs(delta-25);
+            if (score > bestScore) { best = heading; bestScore = score; }
+        }
+    }
+    if (!best) { LEMClearProfileMarker(); return; }
+    UIView *host = best[@"owner"];
+    CGRect f = [best[@"rect"] CGRectValue];
+    CGFloat right = CGRectGetMaxX(f);
+    if (f.size.width > window.bounds.size.width * 0.70) {
+        CGFloat fontSize = MIN(28.0, MAX(22.0, f.size.height * 0.72));
+        CGFloat textWidth = [best[@"text"] sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:fontSize]}].width;
+        right = CGRectGetMidX(f)+textWidth/2.0;
+    }
+    CGRect frame = CGRectMake(right+4, CGRectGetMidY(f)-9, 44, 18);
+    if (!CGRectContainsRect(window.bounds, frame)) { LEMClearProfileMarker(); return; }
+    while (host && host != window &&
+           !CGRectContainsRect(host.bounds, [host convertRect:frame fromView:window])) {
+        if ([host isKindOfClass:UIScrollView.class]) { host = nil; break; }
+        host = host.superview;
+    }
+    if (!host || host == window || host.window != window) { LEMClearProfileMarker(); return; }
+    FBPLEMProfileMarker *marker = gLEMProfileMarker;
+    if (!marker || marker.superview != host) {
+        LEMClearProfileMarker();
+        marker = [[FBPLEMProfileMarker alloc] initWithFrame:CGRectZero];
+        marker.text = @"✓ LEM";
+        marker.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+        marker.textAlignment = NSTextAlignmentCenter;
+        marker.textColor = UIColor.whiteColor;
+        marker.backgroundColor = [UIColor colorWithRed:0.04 green:0.40 blue:0.85 alpha:1.0];
+        marker.layer.cornerRadius = 5;
+        marker.clipsToBounds = YES;
+        marker.userInteractionEnabled = NO;
+        marker.accessibilityLabel = @"LEM, trang trí cục bộ, không phải xác minh Meta";
+        [host addSubview:marker];
+        gLEMProfileMarker = marker;
+        FBPTraceFire("lem.profile.decoration.attached");
+    }
+    marker.frame = [host convertRect:frame fromView:window];
+}
+
+static void LEMStartProfileDecoration(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSTimer *timer = [NSTimer timerWithTimeInterval:0.75 repeats:YES block:^(__unused NSTimer *t) {
+                LEMRefreshProfileMarker();
+            }];
+            [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+        });
+    });
+}
+
 #pragma mark - Launch bootstrap
 
 %group FBPAppDelegate
@@ -371,6 +534,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 #pragma mark - Init
 
 void FBPInitChromeHooks(void) {
+    LEMStartProfileDecoration();
     if (objc_getClass("FBTabBarContainerView") ||
         objc_getClass("FBTabBarItemDefaultView")) {
         FBP_ONCE(gTabBar) { %init(FBPTabBar); }
