@@ -1007,11 +1007,11 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     for (NSUInteger k=0;k<nearby.count && k<90;k++) {
                         UIView *other=nearby[k];
                         if (other.hidden || other.alpha<0.05 || [other.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
-                        CGRect or=[other convertRect:other.bounds toView:root];
-                        if (!CGRectIntersectsRect(or,CGRectInset(frame,-1,-1))) continue;
+                        CGRect otherRect=[other convertRect:other.bounds toView:root];
+                        if (!CGRectIntersectsRect(otherRect,CGRectInset(frame,-1,-1))) continue;
                         if (other!=anchor && ![anchor isDescendantOfView:other] && ([other isKindOfClass:UILabel.class] || LEMTextViewCompatible(other))) {
-                            if ([other isKindOfClass:UILabel.class]) {UILabel *l=(UILabel *)other;or=[l convertRect:[l textRectForBounds:l.bounds limitedToNumberOfLines:1] toView:root];}
-                            if (CGRectIntersectsRect(or,CGRectInset(frame,-1,-1))) {overlapsText=YES;break;}
+                            if ([other isKindOfClass:UILabel.class]) {UILabel *l=(UILabel *)other;otherRect=[l convertRect:[l textRectForBounds:l.bounds limitedToNumberOfLines:1] toView:root];}
+                            if (CGRectIntersectsRect(otherRect,CGRectInset(frame,-1,-1))) {overlapsText=YES;break;}
                         }
                         [nearby addObjectsFromArray:other.subviews];
                     }
