@@ -365,12 +365,23 @@ static CGRect LEMProfileRect(id element, UIWindow *window) {
     return CGRectNull;
 }
 
+// Keep only state changes; never record account names, IDs or text.
+static void LEMProfileState(NSString *state) {
+    static NSString *lastState;
+    static CFAbsoluteTime lastAt;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if ([lastState isEqualToString:state] || (lastAt > 0 && now-lastAt < 2.0)) return;
+    lastState = [state copy];
+    lastAt = now;
+    FBPLog(@"[LEM profile] %@", state);
+}
 static void LEMRefreshProfileMarker(void) {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearProfileMarker(); return;
     }
     UIWindow *window = [FBPToastWindow appKeyWindow];
     if (!window || !window.rootViewController || window.rootViewController.presentedViewController) {
+        LEMProfileState(@"window unavailable or modal open");
         LEMClearProfileMarker(); return;
     }
     NSMutableArray *queue = [NSMutableArray arrayWithArray:window.subviews];
@@ -378,6 +389,7 @@ static void LEMRefreshProfileMarker(void) {
     NSMapTable *owners = [NSMapTable strongToWeakObjectsMapTable];
     NSMutableArray<NSValue *> *followers = [NSMutableArray array];
     NSMutableArray<NSValue *> *dashboards = [NSMutableArray array];
+    NSMutableArray<NSValue *> *following = [NSMutableArray array];
     NSMutableArray<NSDictionary *> *headings = [NSMutableArray array];
     CGFloat midX = CGRectGetMidX(window.bounds);
     CGFloat height = CGRectGetHeight(window.bounds);
@@ -392,13 +404,15 @@ static void LEMRefreshProfileMarker(void) {
         NSString *lower = label.lowercaseString;
         CGRect f = LEMProfileRect(el, window);
         if (label.length && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f)) {
-            BOOL follower = ([lower containsString:@"người theo dõi"] && [lower containsString:@"đang theo dõi"]) ||
-                ([lower containsString:@"followers"] && [lower containsString:@"following"]);
-            BOOL dashboard = [lower isEqualToString:@"bảng điều khiển"] ||
-                [lower isEqualToString:@"professional dashboard"];
+            BOOL follower = [lower containsString:@"người theo dõi"] ||
+                [lower containsString:@"followers"] || [lower containsString:@"follower"];
+            BOOL follows = [lower containsString:@"đang theo dõi"] || [lower containsString:@"following"];
+            BOOL dashboard = [lower hasPrefix:@"bảng điều khiển"] ||
+                [lower hasPrefix:@"professional dashboard"];
+            if (follows) [following addObject:[NSValue valueWithCGRect:f]];
             if (follower) [followers addObject:[NSValue valueWithCGRect:f]];
             if (dashboard) [dashboards addObject:[NSValue valueWithCGRect:f]];
-            if (!follower && !dashboard && label.length <= 64 && ![label containsString:@"\n"] &&
+            if (!follower && !follows && !dashboard && label.length <= 64 && ![label containsString:@"\n"] &&
                 f.size.height >= 17 && f.size.height <= 66 && f.size.width >= 36 &&
                 CGRectGetMidY(f) > 100 && CGRectGetMidY(f) < height * 0.65 &&
                 fabs(CGRectGetMidX(f) - midX) < 36) {
@@ -439,7 +453,12 @@ static void LEMRefreshProfileMarker(void) {
             if (score > bestScore) { best = heading; bestScore = score; }
         }
     }
-    if (!best) { LEMClearProfileMarker(); return; }
+    if (!best) {
+        LEMProfileState([NSString stringWithFormat:@"scan nodes=%lu headings=%lu followers=%lu following=%lu dashboard=%lu: no safe heading",
+            (unsigned long)seen.count, (unsigned long)headings.count, (unsigned long)followers.count,
+            (unsigned long)following.count, (unsigned long)dashboards.count]);
+        LEMClearProfileMarker(); return;
+    }
     UIView *host = best[@"owner"];
     CGRect f = [best[@"rect"] CGRectValue];
     CGFloat right = CGRectGetMaxX(f);
@@ -449,13 +468,13 @@ static void LEMRefreshProfileMarker(void) {
         right = CGRectGetMidX(f)+textWidth/2.0;
     }
     CGRect frame = CGRectMake(right+4, CGRectGetMidY(f)-9, 44, 18);
-    if (!CGRectContainsRect(window.bounds, frame)) { LEMClearProfileMarker(); return; }
+    if (!CGRectContainsRect(window.bounds, frame)) { LEMProfileState(@"marker outside viewport"); LEMClearProfileMarker(); return; }
     while (host && host != window &&
            !CGRectContainsRect(host.bounds, [host convertRect:frame fromView:window])) {
         if ([host isKindOfClass:UIScrollView.class]) { host = nil; break; }
         host = host.superview;
     }
-    if (!host || host == window || host.window != window) { LEMClearProfileMarker(); return; }
+    if (!host || host == window || host.window != window) { LEMProfileState(@"no safe content parent"); LEMClearProfileMarker(); return; }
     FBPLEMProfileMarker *marker = gLEMProfileMarker;
     if (!marker || marker.superview != host) {
         LEMClearProfileMarker();
@@ -474,12 +493,14 @@ static void LEMRefreshProfileMarker(void) {
         FBPTraceFire("lem.profile.decoration.attached");
     }
     marker.frame = [host convertRect:frame fromView:window];
+    LEMProfileState(@"local LEM decoration attached");
 }
 
 static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
+            FBPLog(@"[LEM profile] diagnostic 1.1.3 started");
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.75 repeats:YES block:^(__unused NSTimer *t) {
                 LEMRefreshProfileMarker();
             }];
