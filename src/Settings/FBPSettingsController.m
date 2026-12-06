@@ -1685,7 +1685,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.manualEverywhereRow=allRow;
     allRow.hidden=NO;
     [stack addArrangedSubview:allRow];
-    UILabel *scopeHint = [self label:@"Tự động: mở trang cá nhân của mình một lần sau khi mở Facebook. Bài viết và bình luận dùng tên đã nhận diện trong phiên này (Beta), có thể trùng tên người khác. Chỉ icon trang trí tương thích; dấu tích tròn không phải xác minh Meta." size:13 bold:NO];
+    UILabel *scopeHint = [self label:@"Tự động: mở trang cá nhân của mình một lần sau khi mở Facebook. Bài viết và bình luận (Beta) chỉ gắn icon bên cạnh dòng tên riêng có khoảng trống, không sửa chữ gốc. Dòng ghép chung có thể không hiện icon. Có thể trùng tên người khác; không phải xác minh Meta." size:13 bold:NO];
     scopeHint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:scopeHint];
     self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
