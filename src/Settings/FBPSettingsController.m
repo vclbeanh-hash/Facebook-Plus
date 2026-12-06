@@ -1707,8 +1707,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)selectImage:(NSString *)identifier {
+    // Imported images remain preview-only; keep the live decorative selection unchanged.
     [FBPPrefs.shared setString:identifier forKey:@"lemBadgePreviewImage"];
-    [FBPPrefs.shared commit];
+    [FBPPrefs.shared commitLocal];
     [self refreshPreview];
 }
 - (void)importFinished:(NSString *)identifier {
@@ -1772,9 +1773,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
             return;
         }
         if ([LEMDecorativeEmojiChoices() containsObject:value]) {
+            [FBPPrefs.shared setBool:NO forKey:@"lemStudioRotate"];
             [FBPPrefs.shared setString:value forKey:@"lemBadgeEmoji"];
             [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-            [FBPPrefs.shared commit];
+            [FBPPrefs.shared commitLocal];
             [weakSelf refreshPreview];
         } else {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf customMessage:@"Emoji này chưa hỗ trợ cạnh tên. Hãy chọn emoji cảm xúc, động vật, hoa hoặc trái tim từ bàn phím."]; });
@@ -1789,24 +1791,26 @@ static UIImage *LEMIconDecode(NSURL *url) {
     library.onDelete = ^(NSString *identifier) {
         if ([identifier isEqualToString:[FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]]) {
             [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-            [FBPPrefs.shared commit];
+            [FBPPrefs.shared commitLocal];
             [weakSelf refreshPreview];
         }
     };
     [self.navigationController pushViewController:library animated:YES];
 }
 - (void)clearCustom {
+    [FBPPrefs.shared setBool:NO forKey:@"lemStudioRotate"];
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-    [FBPPrefs.shared commit];
+    [FBPPrefs.shared commitLocal];
     [self refreshPreview];
 }
 - (void)choose:(UIButton *)button {
+    if (button.tag<0 || button.tag>=(NSInteger)self.models.count) return;
+    [FBPPrefs.shared setBool:NO forKey:@"lemStudioRotate"];
     self.selected = button.tag;
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
     [self changed:button];
-    [FBPPrefs.shared commit];
 }
 - (void)changed:(id)sender {
     (void)sender;
@@ -1817,6 +1821,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [FBPPrefs.shared setDouble:roundf(self.gapSlider.value) forKey:@"lemBadgeGap"];
     [FBPPrefs.shared setDouble:roundf(self.verticalSlider.value) forKey:@"lemBadgeVertical"];
     // Store local preview settings only. No global appearance-change broadcast.
+    [FBPPrefs.shared commitLocal];
     [self refreshPreview];
 }
 - (void)saveProfileDecoration:(id)sender {
@@ -1830,9 +1835,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
     [FBPPrefs.shared setBool:self.profileSwitch.on forKey:@"lemProfileDecorationEnabled"];
     [FBPPrefs.shared setBool:self.everywhereSwitch.on forKey:@"lemBadgeEverywhere"];
-    [FBPPrefs.shared commit];
+    [FBPPrefs.shared commitLocal];
 }
 - (void)resetPreview {
+    [FBPPrefs.shared setBool:NO forKey:@"lemStudioRotate"];
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
     [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
     self.selected = 0;
@@ -1842,9 +1848,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.verticalSlider.value = 0;
     self.glowSwitch.on = NO;
     [self changed:nil];
-    [FBPPrefs.shared commit];
 }
 - (void)refreshPreview {
+    if (!self.models.count) return;
+    self.selected=MAX(0,MIN((NSInteger)self.models.count-1,self.selected));
     NSDictionary *model = self.models[self.selected];
     NSArray<NSNumber *> *colors = @[@0,@0x168AFF,@0xE9B949,@0xFF548B,@0xBF99FF];
     NSInteger p = self.palette.selectedSegmentIndex;
@@ -1859,7 +1866,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     BOOL originalColor = imported != nil || emoji != nil;
     self.palette.enabled = !originalColor;
     self.customStatus.text = imported ? @"Ảnh màu gốc • Chỉ xem trước Demo. Muốn đổi icon cạnh tên, hãy chọn Emoji nguyên bản." :
-        emoji ? @"Emoji màu gốc • Có thể hiện cạnh tên trên giao diện tương thích." :
+        emoji ? @"Emoji màu gốc • Đã chọn cho icon cạnh tên. Tự xoay emoji sẽ tắt khi chọn thủ công." :
         @"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo.";
     self.badgeView.image = image ?: [UIImage systemImageNamed:@"star.fill"];
     self.badgeView.tintColor = color;
