@@ -368,7 +368,8 @@ static NSString *LEMNormalizedProfileText(NSString *value) {
     NSArray *parts = [clean componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSMutableArray *words = [NSMutableArray array];
     for (NSString *word in parts) if (word.length) [words addObject:word];
-    return [[[words componentsJoinedByString:@" "] stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:[NSLocale localeWithLocaleIdentifier:@"vi"]] lowercaseString];
+    NSString *folded = [[[words componentsJoinedByString:@" "] stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:[NSLocale localeWithLocaleIdentifier:@"vi"]] lowercaseString];
+    return [folded stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
 }
 
 static NSString *LEMProfileText(id element) {
@@ -413,6 +414,9 @@ static void LEMProfileState(NSString *state) {
     FBPLog(@"[LEM profile] %@", state);
 }
 static void LEMRefreshProfileMarker(void) {
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:@"LEMProfileDecorationEnabled"] && ![[NSUserDefaults standardUserDefaults] boolForKey:@"LEMProfileDecorationEnabled"]) {
+        LEMClearProfileMarker(); return;
+    }
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearProfileMarker(); return;
     }
@@ -465,7 +469,7 @@ static void LEMRefreshProfileMarker(void) {
         NSString *axNormalized = LEMNormalizedProfileText(ax);
         NSString *semantic = [NSString stringWithFormat:@"%@ %@", lower, axNormalized];
         CGRect f = LEMProfileRect(el, window);
-        if (label.length && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f)) {
+        if ((label.length || axNormalized.length) && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f)) {
             BOOL follower = [semantic containsString:@"nguoi theo doi"] || [semantic containsString:@"follower"];
             BOOL follows = [semantic containsString:@"dang theo doi"] || [semantic containsString:@"following"];
             BOOL dashboard = [semantic containsString:@"bang dieu khien"] ||
@@ -553,7 +557,29 @@ static void LEMRefreshProfileMarker(void) {
                 if ([eligible containsObject:heading]) break;
             }
         }
-        if (eligible.count == 1) best = eligible.firstObject;
+        if (eligible.count > 0) {
+            NSDictionary *first = eligible.firstObject;
+            CGRect firstRect = [first[@"rect"] CGRectValue];
+            BOOL same = YES;
+            for (NSDictionary *candidate in eligible) {
+                CGRect rect = [candidate[@"rect"] CGRectValue];
+                if (fabs(CGRectGetMidY(rect)-CGRectGetMidY(firstRect)) > 3 ||
+                    ![candidate[@"text"] isEqualToString:first[@"text"]]) { same = NO; break; }
+            }
+            if (same) best = first;
+        }
+    }
+    if (!best && [[NSUserDefaults standardUserDefaults] boolForKey:@"LEMProfileDiagnosticsEnabled"] && (dashboards.count || creator.count || followers.count)) {
+        NSMutableArray *geometry = [NSMutableArray array];
+        for (NSDictionary *h in headings) {
+            CGRect f = [h[@"rect"] CGRectValue];
+            id font = h[@"font"];
+            [geometry addObject:[NSString stringWithFormat:@"heading y=%.0f w=%.0f h=%.0f pt=%.0f", CGRectGetMidY(f), f.size.width, f.size.height,
+                [font isKindOfClass:UIFont.class] ? [(UIFont *)font pointSize] : 0.0]];
+        }
+        for (NSValue *v in dashboards) [geometry addObject:[NSString stringWithFormat:@"dashboard y=%.0f",CGRectGetMidY(v.CGRectValue)]];
+        for (NSValue *v in followers) [geometry addObject:[NSString stringWithFormat:@"followers y=%.0f",CGRectGetMidY(v.CGRectValue)]];
+        LEMProfileState([NSString stringWithFormat:@"geometry %@", [geometry componentsJoinedByString:@"; "]]);
     }
     if (!best) {
         LEMProfileState([NSString stringWithFormat:@"scan nodes=%lu rich=%lu headings=%lu followers=%lu following=%lu dashboard=%lu creator=%lu: no safe heading",
@@ -602,8 +628,8 @@ static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            FBPLog(@"[LEM profile] diagnostic 1.1.5 started");
-            NSTimer *timer = [NSTimer timerWithTimeInterval:0.75 repeats:YES block:^(__unused NSTimer *t) {
+            FBPLog(@"[LEM profile] diagnostic 1.1.6 started");
+            NSTimer *timer = [NSTimer timerWithTimeInterval:1.5 repeats:YES block:^(__unused NSTimer *t) {
                 LEMRefreshProfileMarker();
             }];
             [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
