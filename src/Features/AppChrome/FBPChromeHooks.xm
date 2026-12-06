@@ -864,19 +864,46 @@ static void LEMRestoreNameLine(UIView *view) {
     objc_setAssociatedObject(view,&kLEMNameLineLabel,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(view,&kLEMNameLineMask,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+// The native text often has an intrinsic width (e.g. 197pt for a comment
+// header). Find additional empty room in its own row, not the whole screen.
+static CGFloat LEMNameLineFreeWidth(UIView *view, UIWindow *root, CGRect frame) {
+    UIView *parent=view.superview;
+    CGFloat right=MIN(CGRectGetMaxX(parent.bounds),
+        CGRectGetMaxX([parent convertRect:CGRectInset(root.bounds,12,0) fromView:root]));
+    CGRect band=CGRectMake(CGRectGetMaxX(frame),CGRectGetMinY(frame)+1,
+        MAX(0,right-CGRectGetMaxX(frame)),MAX(1,frame.size.height-2));
+    for (UIView *other in parent.subviews) {
+        if (other==view || other.hidden || other.alpha<0.05 ||
+            [other.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
+        CGRect r=[other convertRect:other.bounds toView:parent];
+        if (CGRectIntersectsRect(r,band)) right=MIN(right,CGRectGetMinX(r)-3);
+    }
+    return MAX(frame.size.width,MIN(frame.size.width+32,right-CGRectGetMinX(frame)));
+}
+static BOOL LEMNameLineReject(UIView *view, NSString *reason) {
+    static char kLEMNameLineReject;
+    NSString *last=objc_getAssociatedObject(view,&kLEMNameLineReject);
+    if (![last isEqualToString:reason]) {
+        objc_setAssociatedObject(view,&kLEMNameLineReject,reason,OBJC_ASSOCIATION_COPY_NONATOMIC);
+        FBPTraceLine(@"[LEM NameLine] reject=%@ class=%@ size=%.0fx%.0f",reason,
+            NSStringFromClass(view.class),view.bounds.size.width,view.bounds.size.height);
+    }
+    LEMRestoreNameLine(view);
+    return NO;
+}
 static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UIImage *image, CGFloat size, CGFloat gap) {
     if (!view || !view.superview || view.window!=root || !image || !target.length) return NO;
     NSAttributedString *original=LEMReadAttributed(view);
-    if (!original.length || original.length>240 || !LEMStatusPrefix(LEMNormalizedName(original.string),target)) return NO;
+    if (!original.length || original.length>240 || !LEMStatusPrefix(LEMNormalizedName(original.string),target)) return LEMNameLineReject(view,@"source");
     // Find the actual UTF-16 end of the name; normalized lengths may differ.
     NSUInteger end=NSNotFound;
     for (NSUInteger i=1;i<=MIN(original.length,(NSUInteger)100);i++) {
         if ([LEMNormalizedName([original.string substringToIndex:i]) isEqualToString:target]) {end=i;break;}
     }
-    if (end==NSNotFound || end>=original.length) return NO;
+    if (end==NSNotFound || end>=original.length) return LEMNameLineReject(view,@"prefix");
     NSDictionary *nameAttrs=[original attributesAtIndex:end-1 effectiveRange:NULL];
     UIFont *font=nameAttrs[NSFontAttributeName];
-    if (![font isKindOfClass:UIFont.class]) return NO;
+    if (![font isKindOfClass:UIFont.class]) return LEMNameLineReject(view,@"name-font");
     // Require usable native typography. Leave unsupported custom glyph runs alone.
     __block BOOL valid=YES;
     [original enumerateAttributesInRange:NSMakeRange(0,original.length) options:0 usingBlock:^(NSDictionary *attrs, NSRange range, BOOL *stop){
@@ -885,14 +912,14 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
         if (![f isKindOfClass:UIFont.class] || (c && ![c isKindOfClass:UIColor.class]) ||
             (a && ![a isKindOfClass:NSTextAttachment.class])) {valid=NO;*stop=YES;}
     }];
-    if (!valid) return NO;
+    if (!valid) return LEMNameLineReject(view,@"attributes");
     CGRect frame=[view convertRect:view.bounds toView:view.superview];
     if (frame.size.width<60 || frame.size.height<11 || frame.size.height>65 ||
-        !LEMProfileAnchorVisible(view,root,[view convertRect:view.bounds toView:root])) return NO;
+        !LEMProfileAnchorVisible(view,root,[view convertRect:view.bounds toView:root])) return LEMNameLineReject(view,@"visibility");
     CALayer *mask=objc_getAssociatedObject(view,&kLEMNameLineMask);
-    if (view.layer.mask && view.layer.mask!=mask) return NO;
+    if (view.layer.mask && view.layer.mask!=mask) return LEMNameLineReject(view,@"native-mask");
     NSMutableAttributedString *modified=[original mutableCopy];
-    CGFloat iconSize=MIN(size,MAX(9,font.pointSize*0.94));
+    CGFloat iconSize=MIN(size,MAX(9,font.pointSize*0.82));
     NSTextAttachment *attachment=[NSTextAttachment new];
     attachment.image=image;
     attachment.bounds=CGRectMake(0,(font.capHeight-iconSize)/2,iconSize,iconSize);
@@ -902,12 +929,41 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
     [insert appendAttributedString:glyph];
     [modified insertAttributedString:insert atIndex:end];
     NSAttributedString *prefix=[modified attributedSubstringFromRange:NSMakeRange(0,end+insert.length)];
-    if (ceil(prefix.size.width)>frame.size.width) return NO;
-    // Measure before changing visibility. A new third line is not allowed to
-    // cover the timestamp, comment text or other native views.
-    CGRect measured=[modified boundingRectWithSize:CGSizeMake(frame.size.width,CGFLOAT_MAX)
-        options:(NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading) context:nil];
-    if (ceil(measured.size.height)>ceil(frame.size.height)+2) return NO;
+    CGFloat originalWidth=frame.size.width;
+    CGFloat freeWidth=LEMNameLineFreeWidth(view,root,frame);
+    // Keep the original font size if it fits. If the host provides no spare
+    // width, try small local typography adjustments (maximum 8%).
+    BOOL fits=NO;
+    for (NSUInteger attempt=0;attempt<4;attempt++) {
+        CGFloat scale=1.0-attempt*0.025;
+        NSMutableAttributedString *trial=[modified mutableCopy];
+        if (attempt) {
+            [modified enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0,modified.length)
+                options:0 usingBlock:^(id value, NSRange range, BOOL *stop){
+                    (void)stop;
+                    if ([value isKindOfClass:UIFont.class]) {
+                        UIFont *f=(UIFont *)value;
+                        [trial addAttribute:NSFontAttributeName value:[f fontWithSize:f.pointSize*scale] range:range];
+                    }
+                }];
+        }
+        CGFloat desiredWidth=originalWidth;
+        for (NSUInteger widthAttempt=0;widthAttempt<2;widthAttempt++) {
+            desiredWidth=widthAttempt?freeWidth:originalWidth;
+            if (ceil([trial attributedSubstringFromRange:NSMakeRange(0,prefix.length)].size.width)>desiredWidth) continue;
+            UILabel *probe=[[UILabel alloc] initWithFrame:CGRectMake(0,0,desiredWidth,frame.size.height)];
+            probe.numberOfLines=0; probe.lineBreakMode=NSLineBreakByWordWrapping;
+            probe.attributedText=trial;
+            CGSize fitting=[probe sizeThatFits:CGSizeMake(desiredWidth,CGFLOAT_MAX)];
+            if (ceil(fitting.height)<=ceil(frame.size.height)+2) {
+                modified=trial;frame.size.width=desiredWidth;fits=YES;break;
+            }
+        }
+        if (fits) break;
+    }
+    if (!fits) return LEMNameLineReject(view,@"layout-no-room");
+    if (!CGRectContainsRect(root.bounds,[view.superview convertRect:frame toView:root]))
+        return LEMNameLineReject(view,@"outside-window");
     UILabel *copy=objc_getAssociatedObject(view,&kLEMNameLineLabel);
     if (!copy) {
         copy=[[UILabel alloc] initWithFrame:frame];
@@ -921,7 +977,7 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
     copy.frame=frame;
     if (![copy.attributedText isEqualToAttributedString:modified]) copy.attributedText=modified;
     CGSize fitting=[copy sizeThatFits:CGSizeMake(frame.size.width,CGFLOAT_MAX)];
-    if (ceil(fitting.height)>ceil(frame.size.height)+2) {LEMRestoreNameLine(view);return NO;}
+    if (ceil(fitting.height)>ceil(frame.size.height)+2) return LEMNameLineReject(view,@"final-fit");
     if (copy.superview!=view.superview) {
         [copy removeFromSuperview];
         [view.superview insertSubview:copy aboveSubview:view];
