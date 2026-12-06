@@ -858,7 +858,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
     BOOL automatic=FBPEnabled(@"lemProfileAutoName");
     if (!automatic) gLEMAutoProfileTarget=nil;
     NSString *target = automatic ? (gLEMAutoProfileTarget ?: @"") : LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
-    if (!FBPEnabled(@"lemProfileDecorationEnabled") || !FBPEnabled(@"lemBadgeEverywhere") ||
+    BOOL everywhere=FBPEnabled(@"lemBadgeEverywhere");
+    if (!FBPEnabled(@"lemProfileDecorationEnabled") ||
         (!symbol.length && !customEmoji) || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearEverywhere(root); return;
     }
@@ -913,6 +914,23 @@ static void LEMApplyEverywhere(UIWindow *root) {
             (CGRectIsNull(rect) || CGRectIsEmpty(rect)) && !CGRectIsEmpty(v.bounds)) {
             rect = [v convertRect:v.bounds toView:root];
         }
+        // Some title and author views expose the actual name only through their text getter.
+        if (v && LEMTextViewCompatible(v)) {
+            NSAttributedString *rendered=LEMReadAttributed(v);
+            NSString *readName=LEMNormalizedName(rendered.string);
+            if ([readName isEqualToString:target] || LEMStatusPrefix(readName,target)) {
+                label=rendered.string;
+            }
+        }
+        UIView *navOwner=v ?: [axOwners objectForKey:element];
+        BOOL inNav=NO;
+        for (UIView *p=navOwner;p && p!=root;p=p.superview) {
+            NSString *name=NSStringFromClass(p.class).lowercaseString;
+            if ([name containsString:@"navigationbar"] || [name containsString:@"navheader"]) {inNav=YES;break;}
+        }
+        BOOL compactHeader=inNav && !LEMFeedHeaderVisible(root) && !CGRectIsNull(rect) &&
+            CGRectGetMinY(rect)>=root.safeAreaInsets.top-3 &&
+            CGRectGetMaxY(rect)<=root.safeAreaInsets.top+85;
         NSString *normalizedLabel = LEMNormalizedName(label);
         BOOL exactName = [normalizedLabel isEqualToString:target];
         BOOL nameMatch = exactName || LEMStatusPrefix(normalizedLabel,target);
@@ -957,9 +975,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
             }
         }
         if (nameMatch && ![normalizedLabel isEqualToString:target]) mixedText++;
-        if (!CGRectIsNull(rect) && [normalizedLabel isEqualToString:target] &&
-            rect.size.height>=11 && rect.size.height<=30 && rect.size.width>=30 &&
-            CGRectGetMinY(rect)>root.safeAreaInsets.top+15 &&
+        if ((everywhere || compactHeader) && !CGRectIsNull(rect) && [normalizedLabel isEqualToString:target] &&
+            rect.size.height>=11 && rect.size.height<=(compactHeader?38:30) && rect.size.width>=30 &&
+            (compactHeader || CGRectGetMinY(rect)>root.safeAreaInsets.top+15) &&
             CGRectGetMaxY(rect)<CGRectGetHeight(root.bounds)-root.safeAreaInsets.bottom-45) {
             BOOL duplicate=NO;
             for (NSValue *r in rects) if (CGRectIntersectsRect(r.CGRectValue,rect)) {duplicate=YES;break;}
