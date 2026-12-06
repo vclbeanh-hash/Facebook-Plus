@@ -746,7 +746,16 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     unsigned int rgb = p ? palette[p].unsignedIntValue : defaults[index].unsignedIntValue;
     UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1.0];
     UIImageView *image = (UIImageView *)[accessory viewWithTag:1];
-    image.image = customEmoji ?: [UIImage systemImageNamed:symbols[index]] ?: [UIImage systemImageNamed:@"star.fill"];
+    UIImage *nextImage=customEmoji ?: [UIImage systemImageNamed:symbols[index]] ?: [UIImage systemImageNamed:@"star.fill"];
+    NSString *selectionKey=[NSString stringWithFormat:@"%ld/%ld/%@/%d",(long)index,(long)p,LEMSelectedDecorativeEmoji(),FBPEnabled(@"lemStudioRotate")];
+    static char kLEMCurrentBadgeSelection;
+    if (![objc_getAssociatedObject(image,&kLEMCurrentBadgeSelection) isEqual:selectionKey]) {
+        [image.layer removeAnimationForKey:@"lem.studio.motion"];
+        image.transform=CGAffineTransformIdentity;
+        image.alpha=1;
+        objc_setAssociatedObject(image,&kLEMCurrentBadgeSelection,selectionKey,OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    if (image.image!=nextImage) image.image=nextImage;
     image.tintColor = color;
     image.frame = CGRectMake(0,2,size,size);
     image.layer.shadowColor = color.CGColor;
