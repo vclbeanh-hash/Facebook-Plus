@@ -44,6 +44,36 @@ jobs:
       - name: Set up Theos
         run: git clone --quiet --recursive https://github.com/theos/theos.git "$THEOS"
 
+      - name: Embed original settings icons
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, json, re
+          files = sorted(Path("resources/bundle").glob("*.png"))
+          assert files, "Missing settings PNGs"
+          entries = []
+          for p in files:
+              stem = p.stem
+              scale = re.search(r"@([123])x$", stem)
+              name = stem[:scale.start()] if scale else stem
+              n = int(scale.group(1)) if scale else 1
+              entries.append((name,n,p))
+          selected = {}
+          for name,n,p in entries:
+              if name not in selected or n > selected[name][0]:
+                  selected[name] = (n,p)
+          out = ["static UIImage *FBPEmbeddedImage(NSString *name) {",
+                 "    if (!name.length) return nil;"]
+          for name,(scale,p) in sorted(selected.items()):
+              encoded = base64.b64encode(p.read_bytes()).decode()
+              out += ["    if ([name isEqualToString:@" + json.dumps(name) + "]) {",
+                      "        NSData *data = [[NSData alloc] initWithBase64EncodedString:@" + json.dumps(encoded) + " options:0];",
+                      "        return [UIImage imageWithData:data scale:" + str(scale) + ".0];", "    }"]
+          out += ["    return nil;", "}"]
+          Path("src/Core/FBPEmbeddedImages.generated.h").write_text(chr(10).join(out) + chr(10))
+          print("Embedded", len(selected), "settings icons")
+          PY
+
       - name: Build
         run: python3 build.py --rootless --no-ipa
 
