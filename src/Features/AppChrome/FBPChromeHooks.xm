@@ -854,7 +854,7 @@ static BOOL LEMStatusPrefix(NSString *text, NSString *name) {
 // A mixed author line needs real text reflow, not an icon at the edge of
 // its bounding box. Render a noninteractive sibling, retaining the original
 // Facebook string, accessibility and hit-test view. Never call its text setter.
-static char kLEMNameLineLabel, kLEMNameLineMask, kLEMNameLineSource;
+static char kLEMNameLineLabel, kLEMNameLineMask;
 static NSHashTable<UIView *> *gLEMNameLineViews;
 static void LEMRestoreNameLine(UIView *view) {
     UILabel *copy=objc_getAssociatedObject(view,&kLEMNameLineLabel);
@@ -863,7 +863,6 @@ static void LEMRestoreNameLine(UIView *view) {
     [copy removeFromSuperview];
     objc_setAssociatedObject(view,&kLEMNameLineLabel,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(view,&kLEMNameLineMask,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(view,&kLEMNameLineSource,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UIImage *image, CGFloat size, CGFloat gap) {
     if (!view || !view.superview || view.window!=root || !image || !target.length) return NO;
@@ -897,11 +896,13 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
     NSTextAttachment *attachment=[NSTextAttachment new];
     attachment.image=image;
     attachment.bounds=CGRectMake(0,(font.capHeight-iconSize)/2,iconSize,iconSize);
-    NSMutableAttributedString *insert=[[NSMutableAttributedString alloc] initWithString:@"\u2009" attributes:nameAttrs];
+    NSMutableAttributedString *insert=[[NSMutableAttributedString alloc] initWithString:@"\u202F" attributes:nameAttrs];
     NSMutableAttributedString *glyph=[[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
     [glyph addAttribute:NSFontAttributeName value:font range:NSMakeRange(0,glyph.length)];
     [insert appendAttributedString:glyph];
     [modified insertAttributedString:insert atIndex:end];
+    NSAttributedString *prefix=[modified attributedSubstringFromRange:NSMakeRange(0,end+insert.length)];
+    if (ceil(prefix.size.width)>frame.size.width) return NO;
     // Measure before changing visibility. A new third line is not allowed to
     // cover the timestamp, comment text or other native views.
     CGRect measured=[modified boundingRectWithSize:CGSizeMake(frame.size.width,CGFLOAT_MAX)
@@ -912,7 +913,7 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
         copy=[[UILabel alloc] initWithFrame:frame];
         copy.userInteractionEnabled=NO; copy.isAccessibilityElement=NO;
         copy.accessibilityElementsHidden=YES; copy.accessibilityIdentifier=@"lem-name-line";
-        copy.backgroundColor=UIColor.clearColor; copy.numberOfLines=0;
+        copy.backgroundColor=UIColor.clearColor; copy.textColor=UIColor.labelColor; copy.numberOfLines=0;
         copy.lineBreakMode=NSLineBreakByWordWrapping;
         objc_setAssociatedObject(view,&kLEMNameLineLabel,copy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -933,7 +934,6 @@ static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UI
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     mask.frame=view.bounds; view.layer.mask=mask;
     [CATransaction commit];
-    objc_setAssociatedObject(view,&kLEMNameLineSource,original,OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (!gLEMNameLineViews) gLEMNameLineViews=[NSHashTable weakObjectsHashTable];
     [gLEMNameLineViews addObject:view];
     return YES;
@@ -1083,7 +1083,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
         if (nameMatch && ![normalizedLabel isEqualToString:target]) mixedText++;
         BOOL mixedCandidate=everywhere && !exactName && nameMatch && v &&
             [cn containsString:@"RichText"] && rect.size.height<=64;
-        if (mixedCandidate && !CGRectIsNull(rect) && LEMRenderNameLine(v,root,target,
+        if (mixedCandidate && LEMIsNativeRichText(v) && !CGRectIsNull(rect) && LEMRenderNameLine(v,root,target,
             customEmoji ?: [image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal],size,gap)) {
             [activeNameLines addObject:v]; [rects addObject:[NSValue valueWithCGRect:rect]];
             mixedPlaced++;
@@ -1240,6 +1240,25 @@ static void LEMStartProfileDecoration(void) {
         });
     });
 }
+
+// Restore the original presentation immediately when Facebook reuses a rich
+// text view. The native setter receives its original argument unchanged.
+%group LEMNameLineLifecycle
+%hook FBRichTextView
+- (void)setAttributedString:(NSAttributedString *)value {
+    if (objc_getAssociatedObject(self,&kLEMNameLineLabel)) LEMRestoreNameLine((UIView *)self);
+    %orig(value);
+}
+- (void)didMoveToSuperview {
+    if (objc_getAssociatedObject(self,&kLEMNameLineLabel)) LEMRestoreNameLine((UIView *)self);
+    %orig;
+}
+- (void)didMoveToWindow {
+    if (objc_getAssociatedObject(self,&kLEMNameLineLabel)) LEMRestoreNameLine((UIView *)self);
+    %orig;
+}
+%end
+%end
 
 %group LEMCommentGlass
 %hook UIViewController
@@ -2714,6 +2733,10 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 #pragma mark - Init
 
 void FBPInitChromeHooks(void) {
+    Class richText=NSClassFromString(@"FBRichTextView");
+    if (richText && class_getInstanceMethod(richText,NSSelectorFromString(@"setAttributedString:"))) {
+        FBP_ONCE(gLEMNameLineLifecycle) { %init(LEMNameLineLifecycle); }
+    }
     LEMStartProfileDecoration();
     FBP_ONCE(gLEMCommentGlass) { %init(LEMCommentGlass); }
     if (objc_getClass("FBTabBarContainerView") ||
