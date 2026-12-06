@@ -340,11 +340,32 @@ static void LEMClearProfileMarker(void) {
     gLEMProfileMarker = nil;
 }
 
+// Read only the visible rich-text view classes observed in the device log.
+static NSAttributedString *LEMVisibleRichText(id element) {
+    if (![element isKindOfClass:UIView.class]) return nil;
+    Class cls = [element class];
+    BOOL rich = NO;
+    for (Class c = cls; c; c = class_getSuperclass(c)) {
+        NSString *n = NSStringFromClass(c);
+        if ([n isEqualToString:@"FBRichTextView"] || [n isEqualToString:@"FBRichTextKitView"]) { rich = YES; break; }
+    }
+    if (!rich) return nil;
+    SEL sel = NSSelectorFromString(@"attributedString");
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method || method_getNumberOfArguments(method) != 2) return nil;
+    char type[16] = {0};
+    method_getReturnType(method, type, sizeof(type));
+    if (type[0] != '@') return nil;
+    id value = ((id (*)(id, SEL))[element methodForSelector:sel])(element, sel);
+    return [value isKindOfClass:NSAttributedString.class] ? value : nil;
+}
 static NSString *LEMProfileText(id element) {
     if ([element isKindOfClass:UILabel.class]) {
         NSString *t = [(UILabel *)element text];
         if (t.length) return t;
     }
+    NSAttributedString *richText = LEMVisibleRichText(element);
+    if (richText.length) return richText.string;
     if ([element respondsToSelector:@selector(accessibilityLabel)]) {
         id t = [element accessibilityLabel];
         if ([t isKindOfClass:NSString.class]) return t;
@@ -356,6 +377,10 @@ static CGRect LEMProfileRect(id element, UIWindow *window) {
     if ([element isKindOfClass:UILabel.class]) {
         UILabel *label = (UILabel *)element;
         return [label convertRect:[label textRectForBounds:label.bounds limitedToNumberOfLines:1] toView:window];
+    }
+    if ([element isKindOfClass:UIView.class] && LEMVisibleRichText(element).length) {
+        UIView *v = (UIView *)element;
+        return [v convertRect:v.bounds toView:window];
     }
     if ([element respondsToSelector:@selector(accessibilityFrame)]) {
         CGRect f = [element accessibilityFrame];
@@ -380,17 +405,37 @@ static void LEMRefreshProfileMarker(void) {
         LEMClearProfileMarker(); return;
     }
     UIWindow *window = [FBPToastWindow appKeyWindow];
-    if (!window || !window.rootViewController || window.rootViewController.presentedViewController) {
-        LEMProfileState(@"window unavailable or modal open");
+    if (!window || !window.rootViewController || [window isKindOfClass:FBPToastWindow.class]) {
+        LEMProfileState(@"content window unavailable");
         LEMClearProfileMarker(); return;
     }
-    NSMutableArray *queue = [NSMutableArray arrayWithArray:window.subviews];
+    UIViewController *visible = window.rootViewController;
+    while (visible.presentedViewController && !visible.presentedViewController.isBeingDismissed)
+        visible = visible.presentedViewController;
+    UIViewController *leaf = visible;
+    for (NSUInteger depth = 0; depth < 12; depth++) {
+        UIViewController *next = nil;
+        if ([leaf isKindOfClass:UINavigationController.class])
+            next = [(UINavigationController *)leaf visibleViewController];
+        else if ([leaf isKindOfClass:UITabBarController.class])
+            next = [(UITabBarController *)leaf selectedViewController];
+        if (!next || next == leaf) break;
+        leaf = next;
+    }
+    NSString *screenClass = NSStringFromClass(leaf.class);
+    if ([screenClass hasPrefix:@"FBP"] || [leaf isKindOfClass:UIAlertController.class]) {
+        LEMClearProfileMarker(); return;
+    }
+    UIView *surface = visible.viewIfLoaded;
+    if (!surface || surface.window != window) { LEMClearProfileMarker(); return; }
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:surface];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     NSMapTable *owners = [NSMapTable strongToWeakObjectsMapTable];
     NSMutableArray<NSValue *> *followers = [NSMutableArray array];
     NSMutableArray<NSValue *> *dashboards = [NSMutableArray array];
     NSMutableArray<NSValue *> *following = [NSMutableArray array];
     NSMutableArray<NSDictionary *> *headings = [NSMutableArray array];
+    NSUInteger richCount = 0;
     CGFloat midX = CGRectGetMidX(window.bounds);
     CGFloat height = CGRectGetHeight(window.bounds);
     for (NSUInteger i = 0; i < queue.count && i < 1400; i++) {
@@ -400,6 +445,7 @@ static void LEMRefreshProfileMarker(void) {
         UIView *view = [el isKindOfClass:UIView.class] ? (UIView *)el : nil;
         if (view && (view.hidden || view.alpha < 0.05)) continue;
         if (view && [NSStringFromClass(view.class) hasPrefix:@"FBPSettings"]) continue;
+        if (LEMVisibleRichText(el).length) richCount++;
         NSString *label = LEMProfileText(el);
         NSString *lower = label.lowercaseString;
         CGRect f = LEMProfileRect(el, window);
@@ -432,6 +478,16 @@ static void LEMRefreshProfileMarker(void) {
                     [owners setObject:view forKey:child];
                     [queue addObject:child];
                 }
+            } else if (view.isAccessibilityElement == NO) {
+                NSInteger count = [view accessibilityElementCount];
+                if (count > 0 && count < 500) {
+                    for (NSInteger j=0; j<MIN(count,(NSInteger)60); j++) {
+                        id child = [view accessibilityElementAtIndex:j];
+                        if (!child || child == view) continue;
+                        [owners setObject:view forKey:child];
+                        [queue addObject:child];
+                    }
+                }
             }
         }
     }
@@ -454,8 +510,8 @@ static void LEMRefreshProfileMarker(void) {
         }
     }
     if (!best) {
-        LEMProfileState([NSString stringWithFormat:@"scan nodes=%lu headings=%lu followers=%lu following=%lu dashboard=%lu: no safe heading",
-            (unsigned long)seen.count, (unsigned long)headings.count, (unsigned long)followers.count,
+        LEMProfileState([NSString stringWithFormat:@"scan nodes=%lu rich=%lu headings=%lu followers=%lu following=%lu dashboard=%lu: no safe heading",
+            (unsigned long)seen.count, (unsigned long)richCount, (unsigned long)headings.count, (unsigned long)followers.count,
             (unsigned long)following.count, (unsigned long)dashboards.count]);
         LEMClearProfileMarker(); return;
     }
@@ -500,7 +556,7 @@ static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            FBPLog(@"[LEM profile] diagnostic 1.1.3 started");
+            FBPLog(@"[LEM profile] diagnostic 1.1.4 started");
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.75 repeats:YES block:^(__unused NSTimer *t) {
                 LEMRefreshProfileMarker();
             }];
