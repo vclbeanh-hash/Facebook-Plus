@@ -1288,7 +1288,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.cardField=[self field:@"Màu bài viết & menu · HEX" key:@"lemThemeCard" fallback:@"#251925"];
     self.hexField=[self field:@"Màu nhấn · HEX" key:@"lemStudioColor" fallback:@"#F58AB3"];
     [self.stack addArrangedSubview:[self studioButton:@"Lưu / tải bộ màu cá nhân" action:@selector(themeLibrary:)]];
-    self.christmasNote=[self label:@"🎄 Christmas Premium: tuyết đọng nổi trên logo, nút header, Story và kính; xe tuần lộc ánh vàng, dây đèn phân cách. Trang trí chỉ hiển thị ở lớp tương thích."];
+    self.christmasNote=[self label:@"🎄 Clean Noel Premium: tuyết trắng nhỏ, không quà bay; logo giữ nguyên, xe tuần lộc chỉ ở bảng tin, kính viền vàng nhẹ. Nền ảnh bìa trống đổi đỏ tím nếu nhận diện được."];
     self.christmasNote.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:self.christmasNote];
     UILabel *note=[self label:@"Chủ đề dùng bảng màu tối để chữ dễ đọc. Chọn preset hoặc nhập màu HEX riêng. Chữ và hình ảnh gốc được giữ nguyên."];
     note.textColor=UIColor.secondaryLabelColor; [self.stack addArrangedSubview:note];
@@ -1307,8 +1307,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [FBPPrefs.shared setString:entry[3] forKey:@"lemStudioColor"];
     [FBPPrefs.shared setBool:YES forKey:@"lemStudioSakura"];
     if ([entry[0] isEqualToString:@"Noel 🎄"]) {
-        [FBPPrefs.shared setDouble:7 forKey:@"lemSakuraFlowerStyle"];
-        [FBPPrefs.shared setDouble:2 forKey:@"lemSakuraDensity"];
+        [FBPPrefs.shared setDouble:4 forKey:@"lemSakuraFlowerStyle"];
+        [FBPPrefs.shared setDouble:0 forKey:@"lemSakuraDensity"];
         [FBPPrefs.shared setBool:YES forKey:@"lemSakuraPetals"];
         [FBPPrefs.shared setBool:YES forKey:@"lemSakuraAccent"];
         [FBPPrefs.shared setBool:YES forKey:@"lemGlassEnabled"];
@@ -1457,6 +1457,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
 @property(nonatomic,strong) UISwitch *profileSwitch;
 @property(nonatomic,strong) UISwitch *everywhereSwitch;
 @property(nonatomic,strong) UITextField *profileName;
+@property(nonatomic,strong) UISwitch *autoNameSwitch;
+@property(nonatomic,strong) UIStackView *manualEverywhereRow;
 @property(nonatomic,strong) NSArray<UIButton *> *choices;
 @property(nonatomic) NSInteger selected;
 @property(nonatomic,strong) UILabel *customStatus;
@@ -1642,12 +1644,23 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [reset addTarget:self action:@selector(resetPreview) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:reset];
     [stack addArrangedSubview:[self label:@"Trang trí tên trên máy này (Beta)" size:17 bold:YES]];
-    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Căn khoảng cách và độ cao bằng hai thanh trượt. Dấu tích tròn là biểu tượng trang trí, không phải xác minh Meta." size:13 bold:NO];
+    UILabel *hint = [self label:@"Chọn icon và bật Hiện cạnh tên, rồi mở trang cá nhân của mình. Tự nhận diện tên khi thấy dấu hiệu hồ sơ chính chủ. Nếu không nhận diện được, tắt Tự động để nhập tên. Icon chỉ trang trí trên máy." size:13 bold:NO];
     hint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:hint];
+    UIStackView *autoRow=[[UIStackView alloc] init];
+    autoRow.alignment=UIStackViewAlignmentCenter;
+    [autoRow addArrangedSubview:[self label:@"Tự nhận diện tên (Beta)" size:16 bold:NO]];
+    [autoRow addArrangedSubview:[[UIView alloc] init]];
+    self.autoNameSwitch=[[UISwitch alloc] init];
+    self.autoNameSwitch.on=FBPEnabled(@"lemProfileAutoName");
+    self.autoNameSwitch.onTintColor=LEMStudioColor();
+    [self.autoNameSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
+    [autoRow addArrangedSubview:self.autoNameSwitch];
+    [stack addArrangedSubview:autoRow];
     self.profileName = [[UITextField alloc] init];
     self.profileName.borderStyle = UITextBorderStyleRoundedRect;
-    self.profileName.placeholder = @"Tên hiển thị chính xác";
+    self.profileName.placeholder = @"Tên hiển thị (dự phòng)";
+    self.profileName.hidden=self.autoNameSwitch.on;
     self.profileName.text = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
     [self.profileName addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventEditingDidEnd];
     [stack addArrangedSubview:self.profileName];
@@ -1669,8 +1682,10 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.everywhereSwitch.on = FBPEnabled(@"lemBadgeEverywhere");
     [self.everywhereSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
     [allRow addArrangedSubview:self.everywhereSwitch];
+    self.manualEverywhereRow=allRow;
+    allRow.hidden=self.autoNameSwitch.on;
     [stack addArrangedSubview:allRow];
-    UILabel *scopeHint = [self label:@"Chỉ icon trang trí tương thích. Các dấu tích tròn hiện chỉ hỗ trợ trang cá nhân. Tên nằm trong dòng trạng thái dài chỉ được trang trí nếu lớp chữ hỗ trợ." size:13 bold:NO];
+    UILabel *scopeHint = [self label:@"Tự động chỉ dùng trên hồ sơ chính chủ tương thích. Bài viết và bình luận vẫn cần tên nhập tay (Beta), tránh gắn nhầm người. Dấu tích tròn không phải xác minh Meta." size:13 bold:NO];
     scopeHint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:scopeHint];
     self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
@@ -1807,7 +1822,11 @@ static UIImage *LEMIconDecode(NSURL *url) {
 - (void)saveProfileDecoration:(id)sender {
     (void)sender;
     NSString *name = [self.profileName.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-    if (name.length == 0) [self.profileSwitch setOn:NO animated:YES];
+    BOOL automatic=self.autoNameSwitch.on;
+    self.profileName.hidden=automatic;
+    self.manualEverywhereRow.hidden=automatic;
+    if (!automatic && name.length == 0) [self.profileSwitch setOn:NO animated:YES];
+    [FBPPrefs.shared setBool:automatic forKey:@"lemProfileAutoName"];
     [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
     [FBPPrefs.shared setBool:self.profileSwitch.on forKey:@"lemProfileDecorationEnabled"];
     [FBPPrefs.shared setBool:self.everywhereSwitch.on forKey:@"lemBadgeEverywhere"];
