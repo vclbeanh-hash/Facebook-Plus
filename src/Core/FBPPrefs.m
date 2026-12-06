@@ -184,8 +184,12 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
     }
 }
 
-- (void)commit {
+- (void)commitLocal {
     [_defaults synchronize];
+}
+
+- (void)commit {
+    [self commitLocal];
     [NSNotificationCenter.defaultCenter
         postNotificationName:FBPSettingsDidChangeNotification
                       object:nil];
