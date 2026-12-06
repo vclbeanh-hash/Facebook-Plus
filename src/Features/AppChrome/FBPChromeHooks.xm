@@ -851,7 +851,96 @@ static BOOL LEMStatusPrefix(NSString *text, NSString *name) {
     }
     return NO;
 }
+// A mixed author line needs real text reflow, not an icon at the edge of
+// its bounding box. Render a noninteractive sibling, retaining the original
+// Facebook string, accessibility and hit-test view. Never call its text setter.
+static char kLEMNameLineLabel, kLEMNameLineMask, kLEMNameLineSource;
+static NSHashTable<UIView *> *gLEMNameLineViews;
+static void LEMRestoreNameLine(UIView *view) {
+    UILabel *copy=objc_getAssociatedObject(view,&kLEMNameLineLabel);
+    CALayer *mask=objc_getAssociatedObject(view,&kLEMNameLineMask);
+    if (mask && view.layer.mask==mask) view.layer.mask=nil;
+    [copy removeFromSuperview];
+    objc_setAssociatedObject(view,&kLEMNameLineLabel,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view,&kLEMNameLineMask,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view,&kLEMNameLineSource,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static BOOL LEMRenderNameLine(UIView *view, UIWindow *root, NSString *target, UIImage *image, CGFloat size, CGFloat gap) {
+    if (!view || !view.superview || view.window!=root || !image || !target.length) return NO;
+    NSAttributedString *original=LEMReadAttributed(view);
+    if (!original.length || original.length>240 || !LEMStatusPrefix(LEMNormalizedName(original.string),target)) return NO;
+    // Find the actual UTF-16 end of the name; normalized lengths may differ.
+    NSUInteger end=NSNotFound;
+    for (NSUInteger i=1;i<=MIN(original.length,(NSUInteger)100);i++) {
+        if ([LEMNormalizedName([original.string substringToIndex:i]) isEqualToString:target]) {end=i;break;}
+    }
+    if (end==NSNotFound || end>=original.length) return NO;
+    NSDictionary *nameAttrs=[original attributesAtIndex:end-1 effectiveRange:NULL];
+    UIFont *font=nameAttrs[NSFontAttributeName];
+    if (![font isKindOfClass:UIFont.class]) return NO;
+    // Require usable native typography. Leave unsupported custom glyph runs alone.
+    __block BOOL valid=YES;
+    [original enumerateAttributesInRange:NSMakeRange(0,original.length) options:0 usingBlock:^(NSDictionary *attrs, NSRange range, BOOL *stop){
+        (void)range;
+        id f=attrs[NSFontAttributeName], c=attrs[NSForegroundColorAttributeName], a=attrs[NSAttachmentAttributeName];
+        if (![f isKindOfClass:UIFont.class] || (c && ![c isKindOfClass:UIColor.class]) ||
+            (a && ![a isKindOfClass:NSTextAttachment.class])) {valid=NO;*stop=YES;}
+    }];
+    if (!valid) return NO;
+    CGRect frame=[view convertRect:view.bounds toView:view.superview];
+    if (frame.size.width<60 || frame.size.height<11 || frame.size.height>65 ||
+        !LEMProfileAnchorVisible(view,root,[view convertRect:view.bounds toView:root])) return NO;
+    CALayer *mask=objc_getAssociatedObject(view,&kLEMNameLineMask);
+    if (view.layer.mask && view.layer.mask!=mask) return NO;
+    NSMutableAttributedString *modified=[original mutableCopy];
+    CGFloat iconSize=MIN(size,MAX(9,font.pointSize*0.94));
+    NSTextAttachment *attachment=[NSTextAttachment new];
+    attachment.image=image;
+    attachment.bounds=CGRectMake(0,(font.capHeight-iconSize)/2,iconSize,iconSize);
+    NSMutableAttributedString *insert=[[NSMutableAttributedString alloc] initWithString:@"\u2009" attributes:nameAttrs];
+    NSMutableAttributedString *glyph=[[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
+    [glyph addAttribute:NSFontAttributeName value:font range:NSMakeRange(0,glyph.length)];
+    [insert appendAttributedString:glyph];
+    [modified insertAttributedString:insert atIndex:end];
+    // Measure before changing visibility. A new third line is not allowed to
+    // cover the timestamp, comment text or other native views.
+    CGRect measured=[modified boundingRectWithSize:CGSizeMake(frame.size.width,CGFLOAT_MAX)
+        options:(NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading) context:nil];
+    if (ceil(measured.size.height)>ceil(frame.size.height)+2) return NO;
+    UILabel *copy=objc_getAssociatedObject(view,&kLEMNameLineLabel);
+    if (!copy) {
+        copy=[[UILabel alloc] initWithFrame:frame];
+        copy.userInteractionEnabled=NO; copy.isAccessibilityElement=NO;
+        copy.accessibilityElementsHidden=YES; copy.accessibilityIdentifier=@"lem-name-line";
+        copy.backgroundColor=UIColor.clearColor; copy.numberOfLines=0;
+        copy.lineBreakMode=NSLineBreakByWordWrapping;
+        objc_setAssociatedObject(view,&kLEMNameLineLabel,copy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    (void)gap;
+    copy.frame=frame;
+    if (![copy.attributedText isEqualToAttributedString:modified]) copy.attributedText=modified;
+    CGSize fitting=[copy sizeThatFits:CGSizeMake(frame.size.width,CGFLOAT_MAX)];
+    if (ceil(fitting.height)>ceil(frame.size.height)+2) {LEMRestoreNameLine(view);return NO;}
+    if (copy.superview!=view.superview) {
+        [copy removeFromSuperview];
+        [view.superview insertSubview:copy aboveSubview:view];
+    }
+    if (!mask) {
+        mask=[CALayer layer]; mask.frame=view.bounds;
+        mask.backgroundColor=UIColor.clearColor.CGColor;
+        objc_setAssociatedObject(view,&kLEMNameLineMask,mask,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    mask.frame=view.bounds; view.layer.mask=mask;
+    [CATransaction commit];
+    objc_setAssociatedObject(view,&kLEMNameLineSource,original,OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (!gLEMNameLineViews) gLEMNameLineViews=[NSHashTable weakObjectsHashTable];
+    [gLEMNameLineViews addObject:view];
+    return YES;
+}
 static void LEMClearEverywhere(UIWindow *root) {
+    for (UIView *view in gLEMNameLineViews.allObjects) LEMRestoreNameLine(view);
+    [gLEMNameLineViews removeAllObjects];
     NSArray<UIView *> *pool = objc_getAssociatedObject(root,&kLEMDecorativePool);
     for (UIView *v in pool) [v removeFromSuperview];
     objc_setAssociatedObject(root,&kLEMDecorativePool,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -902,7 +991,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
     NSMapTable *axOwners = [NSMapTable strongToWeakObjectsMapTable];
     NSMutableSet<NSString *> *details = [NSMutableSet set];
-    NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0, boundsFallback = 0, mixedPlaced=0, avatarFallback=0;
+    NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0, boundsFallback = 0, mixedPlaced=0;
+    NSHashTable<UIView *> *activeNameLines=[NSHashTable weakObjectsHashTable];
     NSUInteger cursor=0, used=0, inlineCount=0, nativeInline=0;
     NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
     // Restore legacy inline modifications before using overlay-only rendering.
@@ -993,14 +1083,19 @@ static void LEMApplyEverywhere(UIWindow *root) {
         if (nameMatch && ![normalizedLabel isEqualToString:target]) mixedText++;
         BOOL mixedCandidate=everywhere && !exactName && nameMatch && v &&
             [cn containsString:@"RichText"] && rect.size.height<=64;
-        if ((everywhere || compactHeader) && !CGRectIsNull(rect) && (exactName || mixedCandidate) &&
-            rect.size.height>=11 && rect.size.height<=(mixedCandidate?64:(compactHeader?38:30)) && rect.size.width>=30 &&
+        if (mixedCandidate && !CGRectIsNull(rect) && LEMRenderNameLine(v,root,target,
+            customEmoji ?: [image imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal],size,gap)) {
+            [activeNameLines addObject:v]; [rects addObject:[NSValue valueWithCGRect:rect]];
+            mixedPlaced++;
+        }
+        if ((everywhere || compactHeader) && !CGRectIsNull(rect) && exactName &&
+            rect.size.height>=11 && rect.size.height<=(compactHeader?38:30) && rect.size.width>=30 &&
             (compactHeader || CGRectGetMinY(rect)>root.safeAreaInsets.top+15) &&
             CGRectGetMaxY(rect)<CGRectGetHeight(root.bounds)-root.safeAreaInsets.bottom-45) {
             BOOL duplicate=NO;
             for (NSValue *r in rects) if (CGRectIntersectsRect(r.CGRectValue,rect)) {duplicate=YES;break;}
             CGRect frame=CGRectMake(CGRectGetMaxX(rect)+gap,CGRectGetMidY(rect)-size/2+vertical,size,size);
-            if (!duplicate && (mixedCandidate || CGRectContainsRect(root.bounds,frame))) {
+            if (!duplicate && CGRectContainsRect(root.bounds,frame)) {
                 // Anchor to the actual label/container so a scroll moves it
                 // immediately with the name. For virtual AX-only elements use
                 // their view container, if available.
@@ -1023,11 +1118,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 NSAttributedString *ownerAttributed=LEMReadAttributed(anchor);
                 NSString *ownerRendered=LEMNormalizedName(ownerAttributed.string);
                 BOOL mixedOwner=LEMStatusPrefix(ownerText,target) || LEMStatusPrefix(ownerRendered,target);
-                // Mixed sentences have no free inline insertion point. Prefer the
-                // trailing edge of the complete text block, never its name prefix.
-                UIView *host = (mixedOwner && !mixedCandidate) ? nil : anchor;
+                UIView *host = mixedOwner ? nil : anchor;
                 if (mixedOwner) mixedText++;
-                BOOL usedAvatar=NO;
                 // Find the closest ancestor with room for the badge, without
                 // escaping its scroll cell or attaching to the whole screen.
                 for (NSUInteger depth=0; host && depth<8; depth++) {
@@ -1036,40 +1128,6 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     if ([host isKindOfClass:UIScrollView.class] || host==root ||
                         [host isKindOfClass:UICollectionViewCell.class] || [host isKindOfClass:UITableViewCell.class]) { host=nil;break; }
                     host=host.superview;
-                }
-                // If the author row has no safe trailing space, find one small
-                // avatar immediately to its left in the same compact row.
-                // This is a decorative avatar-corner fallback, not a name badge.
-                if (mixedCandidate && (!host || !CGRectContainsRect(root.bounds,frame) ||
-                    !CGRectContainsRect(host.bounds,[host convertRect:frame fromView:root]))) {
-                    host=nil;
-                    for (UIView *row=anchor.superview;row && row!=root;row=row.superview) {
-                        if ([row isKindOfClass:UIScrollView.class] || row.bounds.size.height>150) break;
-                        NSMutableArray<UIView *> *items=[NSMutableArray arrayWithArray:row.subviews];
-                        UIView *candidate=nil; CGRect avatarRect=CGRectNull; CGFloat bestDistance=CGFLOAT_MAX; BOOL ambiguous=NO;
-                        for (NSUInteger j=0;j<items.count && j<120;j++) {
-                            UIView *av=items[j];
-                            if (av.hidden || av.alpha<0.05 || [av.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
-                            [items addObjectsFromArray:av.subviews];
-                            CGRect ar=[av convertRect:av.bounds toView:root];
-                            CGFloat w=ar.size.width,h=ar.size.height;
-                            NSString *ac=NSStringFromClass(av.class).lowercaseString;
-                            if (w<25 || w>68 || fabs(w-h)>5 || CGRectGetMaxX(ar)>CGRectGetMinX(rect)+3 ||
-                                CGRectGetMinX(rect)-CGRectGetMaxX(ar)>34 ||
-                                fabs(CGRectGetMidY(ar)-CGRectGetMidY(rect))>35 ||
-                                !([av isKindOfClass:UIImageView.class] || [ac containsString:@"avatar"] || [ac containsString:@"profilepicture"]) ||
-                                !LEMProfileAnchorVisible(av,root,ar)) continue;
-                            CGFloat distance=CGRectGetMinX(rect)-CGRectGetMaxX(ar)+fabs(CGRectGetMidY(ar)-CGRectGetMidY(rect));
-                            if (candidate && CGRectIntersectsRect(avatarRect,ar)) continue;
-                            if (candidate) ambiguous=YES;
-                            if (distance<bestDistance) {candidate=av;avatarRect=ar;bestDistance=distance;}
-                        }
-                        if (candidate && !ambiguous) {
-                            CGFloat corner=MIN(size,12.0);
-                            frame=CGRectMake(CGRectGetMinX(avatarRect)+1,CGRectGetMaxY(avatarRect)-corner-1,corner,corner);
-                            host=candidate;usedAvatar=YES;break;
-                        }
-                    }
                 }
                 UIView *profile=objc_getAssociatedObject(root,&kLEMProfileAccessory);
                 BOOL overlapsProfile=profile && !profile.hidden && profile.superview &&
@@ -1111,8 +1169,6 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     badge.hidden=NO;
                     [host bringSubviewToFront:badge];
                     LEMStudioAnimate(badge);
-                    if (mixedCandidate) mixedPlaced++;
-                    if (usedAvatar) avatarFallback++;
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     used++;
                 } else {
@@ -1134,6 +1190,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
         }
     }
     for (NSUInteger i=used;i<pool.count;i++) [pool[i] removeFromSuperview];
+    for (UIView *old in gLEMNameLineViews.allObjects) if (![activeNameLines containsObject:old]) { LEMRestoreNameLine(old); [gLEMNameLineViews removeObject:old]; }
 
     // Diagnostic logs contain class names and counts only, never account names. Overlay-only: no inline mutations.
     static CFAbsoluteTime lastReport=0;
@@ -1143,8 +1200,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
         FBPTraceEmit([NSString stringWithFormat:@"[LEM badges] nodes=%lu inline=%lu overlay=%lu classes=%@",
             (unsigned long)cursor,(unsigned long)inlineCount,(unsigned long)used,
             [[matchedClasses allObjects] componentsJoinedByString:@","]]);
-        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu boundsFallback=%lu nativeInline=%lu mixedPlaced=%lu avatarFallback=%lu details=%@",
-            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,(unsigned long)boundsFallback,(unsigned long)nativeInline,(unsigned long)mixedPlaced,(unsigned long)avatarFallback,
+        FBPTraceEmit([NSString stringWithFormat:@"[LEM richtext] noAnchor=%lu noSpace=%lu mixed=%lu boundsFallback=%lu nativeInline=%lu nameLine=%lu details=%@",
+            (unsigned long)noAnchor,(unsigned long)noSpace,(unsigned long)mixedText,(unsigned long)boundsFallback,(unsigned long)nativeInline,(unsigned long)mixedPlaced,
             [[details allObjects] componentsJoinedByString:@";"]]);
     }
 }
