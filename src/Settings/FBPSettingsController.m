@@ -1683,9 +1683,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
     [self.everywhereSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
     [allRow addArrangedSubview:self.everywhereSwitch];
     self.manualEverywhereRow=allRow;
-    allRow.hidden=self.autoNameSwitch.on;
+    allRow.hidden=NO;
     [stack addArrangedSubview:allRow];
-    UILabel *scopeHint = [self label:@"Tự động chỉ dùng trên hồ sơ chính chủ tương thích. Bài viết và bình luận vẫn cần tên nhập tay (Beta), tránh gắn nhầm người. Dấu tích tròn không phải xác minh Meta." size:13 bold:NO];
+    UILabel *scopeHint = [self label:@"Tự động: mở trang cá nhân của mình một lần sau khi mở Facebook. Bài viết và bình luận dùng tên đã nhận diện trong phiên này (Beta), có thể trùng tên người khác. Chỉ icon trang trí tương thích; dấu tích tròn không phải xác minh Meta." size:13 bold:NO];
     scopeHint.textColor = UIColor.secondaryLabelColor;
     [stack addArrangedSubview:scopeHint];
     self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
@@ -1824,7 +1824,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     NSString *name = [self.profileName.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     BOOL automatic=self.autoNameSwitch.on;
     self.profileName.hidden=automatic;
-    self.manualEverywhereRow.hidden=automatic;
+    self.manualEverywhereRow.hidden=NO;
     if (!automatic && name.length == 0) [self.profileSwitch setOn:NO animated:YES];
     [FBPPrefs.shared setBool:automatic forKey:@"lemProfileAutoName"];
     [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
