@@ -488,11 +488,13 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         return;
     }
     BOOL automatic=FBPEnabled(@"lemProfileAutoName");
-    NSString *originalName = automatic ? @"" : [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    NSString *savedName=[FBPPrefs.shared stringForKey:@"lemProfileDecorationName"] ?: @"";
+    NSString *originalName = automatic ? @"" : savedName;
+    NSString *savedTarget=LEMNormalizedName(savedName);
     NSString *target = LEMNormalizedName(originalName);
     if (!automatic && !target.length) { if (accessory) accessory.hidden = YES; return; }
     NSMutableArray<NSDictionary *> *autoCandidates=[NSMutableArray array];
-    NSMutableArray<NSValue *> *ownMarkers=[NSMutableArray array], *followerMarkers=[NSMutableArray array];
+    NSMutableArray<NSValue *> *ownMarkers=[NSMutableArray array], *followerMarkers=[NSMutableArray array], *avatarRects=[NSMutableArray array];
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     CGRect best = CGRectNull;
@@ -510,6 +512,16 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         if (v && (v.hidden || v.alpha < 0.05)) continue;
         NSString *className = NSStringFromClass([element class]);
         if ([className hasPrefix:@"FBPLEM"] || [className hasPrefix:@"FBPSettings"]) continue;
+        if (automatic && v && v.window==root) {
+            CGRect a=[v convertRect:v.bounds toView:root]; CGFloat w=root.bounds.size.width,h=root.bounds.size.height;
+            NSString *cn=className.lowercaseString;
+            if (a.size.width>=w*0.27 && a.size.width<=w*0.53 && fabs(a.size.width-a.size.height)<12 &&
+                fabs(CGRectGetMidX(a)-CGRectGetMidX(root.bounds))<w*0.13 &&
+                CGRectGetMinY(a)>root.safeAreaInsets.top && CGRectGetMaxY(a)<h*0.54 &&
+                ([v isKindOfClass:UIImageView.class] || [cn containsString:@"image"] || [cn containsString:@"avatar"] ||
+                 [cn containsString:@"profilepicture"] || v.layer.cornerRadius>=a.size.width*0.38 || v.layer.mask))
+                [avatarRects addObject:[NSValue valueWithCGRect:a]];
+        }
         if ([element respondsToSelector:@selector(accessibilityLabel)]) {
             NSString *label = [element accessibilityLabel];
             CGRect rect = LEMVisibleAXRect(element, root);
@@ -530,13 +542,15 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
                         [norm containsString:@"đang theo dõi"] || [norm containsString:@"following"])
                         [followerMarkers addObject:[NSValue valueWithCGRect:rect]];
                     BOOL plausible=norm.length>=2 && norm.length<=80 && !LEMProfileMarker(label) &&
+                        ![@[@"tạo",@"create",@"tất cả",@"all",@"reels",@"ảnh",@"photos",@"sự kiện",@"events",@"bạn bè",@"friends",@"xem tất cả",@"see all",@"bộ lọc",@"filter",@"tất cả bài viết",@"all posts"] containsObject:norm] &&
+                        ![norm containsString:@"bảng điều khiển"] && ![norm containsString:@"professional dashboard"] &&
                         [norm rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location==NSNotFound &&
                         [norm rangeOfString:@"..."].location==NSNotFound && [norm rangeOfString:@"…"].location==NSNotFound &&
                         ![norm containsString:@"người sáng tạo"] && ![norm containsString:@"digital creator"] &&
                         ![norm containsString:@"chỉnh sửa"] && ![norm containsString:@"edit profile"] &&
                         rect.size.height>=20 && rect.size.height<=70 && rect.size.width>=50 &&
                         fabs(CGRectGetMidX(rect)-CGRectGetMidX(root.bounds))<root.bounds.size.width*0.19 &&
-                        CGRectGetMidY(rect)>root.bounds.size.height*0.18 && CGRectGetMidY(rect)<root.bounds.size.height*0.66;
+                        CGRectGetMidY(rect)>root.bounds.size.height*0.18 && CGRectGetMidY(rect)<root.bounds.size.height*0.55;
                     UIView *anchor=v ?: [axOwners objectForKey:element];
                     if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
                         id owner=[element accessibilityContainer]; if ([owner isKindOfClass:UIView.class]) anchor=owner;
@@ -578,23 +592,45 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         }
     }
     if (automatic) {
-        // Own-profile actions and the centered follower row must both appear
-        // below the candidate. No global account lookup or stored auto-name.
+        // A name must be immediately below the centered profile avatar, and
+        // above an own-profile action. Reject generic container and button rows.
         for (NSDictionary *item in autoCandidates) {
-            CGRect r=[item[@"rect"] CGRectValue]; CGFloat nearest=CGFLOAT_MAX;
+            CGRect r=[item[@"rect"] CGRectValue]; CGFloat avatarGap=CGFLOAT_MAX;
+            for (NSValue *value in avatarRects) {
+                CGRect av=value.CGRectValue;
+                CGFloat gap=CGRectGetMinY(r)-CGRectGetMaxY(av);
+                if (gap>=-3 && gap<=65 && fabs(CGRectGetMidX(r)-CGRectGetMidX(av))<root.bounds.size.width*0.19)
+                    avatarGap=MIN(avatarGap,MAX(0,gap));
+            }
+            if (avatarGap==CGFLOAT_MAX) continue;
+            CGFloat nearest=CGFLOAT_MAX;
             for (NSValue *value in followerMarkers) {
                 CGRect m=value.CGRectValue; CGFloat delta=CGRectGetMidY(m)-CGRectGetMidY(r);
-                if (delta>=15 && delta<=85 && fabs(CGRectGetMidX(m)-CGRectGetMidX(root.bounds))<root.bounds.size.width*0.22) nearest=MIN(nearest,delta);
+                if (delta>=12 && delta<=85 && m.size.height<=75 &&
+                    fabs(CGRectGetMidX(m)-CGRectGetMidX(root.bounds))<root.bounds.size.width*0.22) nearest=MIN(nearest,delta);
             }
-            if (nearest==CGFLOAT_MAX) continue;
             BOOL own=NO;
             for (NSValue *value in ownMarkers) {
-                CGFloat delta=CGRectGetMidY(value.CGRectValue)-CGRectGetMidY(r);
-                if (delta>nearest && delta<260) {own=YES;break;}
+                CGRect m=value.CGRectValue; CGFloat delta=CGRectGetMidY(m)-CGRectGetMidY(r);
+                if (delta>=45 && delta<260 && CGRectGetMinY(m)>CGRectGetMaxY(r)) {own=YES;break;}
             }
             if (!own) continue;
-            CGFloat candidate=MIN(r.size.height,48.0)*2-fabs(CGRectGetMidX(r)-CGRectGetMidX(root.bounds))*0.4-nearest*0.45;
-            if (candidate>score) { score=candidate; best=r; bestAnchor=item[@"anchor"]; originalName=item[@"name"]; }
+            BOOL savedMatch=savedTarget.length && [LEMNormalizedName(item[@"name"]) isEqualToString:savedTarget];
+            // An earlier explicitly entered name is a useful local fallback,
+            // but only when it matches the actual avatar/name geometry.
+            if (nearest==CGFLOAT_MAX && !savedMatch) continue;
+            CGFloat candidate=(savedMatch?150:0)+MIN(r.size.height,48.0)*2
+                -fabs(CGRectGetMidX(r)-CGRectGetMidX(root.bounds))*0.5
+                -avatarGap*0.8-(nearest==CGFLOAT_MAX?40:nearest*0.45);
+            if (candidate>score) {score=candidate;best=r;bestAnchor=item[@"anchor"];originalName=item[@"name"];}
+        }
+        static CFAbsoluteTime lastAutoLog=0;
+        CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+        if (now-lastAutoLog>12 && avatarRects.count && ownMarkers.count) {
+            lastAutoLog=now;
+            FBPTraceLine(@"[LEM AutoName] avatars=%lu candidates=%lu followers=%lu own=%lu selected=%d rect=%@",
+                (unsigned long)avatarRects.count,(unsigned long)autoCandidates.count,(unsigned long)followerMarkers.count,
+                (unsigned long)ownMarkers.count,bestAnchor!=nil,NSStringFromCGRect(best));
         }
     }
     BOOL hasProfileMarker = NO;
@@ -605,7 +641,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             if (delta > 0 && delta < 250) { hasProfileMarker = YES; break; }
         }
     }
-    if (!hasProfileMarker || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
+    if ((!hasProfileMarker && !automatic) || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
     gLEMConfirmedProfileWindow=root;
     gLEMConfirmedProfileNameRect=best;
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
@@ -1062,12 +1098,12 @@ static void LEMStartProfileDecoration(void) {
                 static __weak UIWindow *lastWindow = nil;
                 UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
                 LEMRefreshWordmark(activeWindow);
-                LEMRefreshSakuraEffects(activeWindow);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
                     gLEMConfirmedProfileWindow=nil; gLEMConfirmedProfileNameRect=CGRectNull;
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
                     LEMClearEverywhere(lastWindow);
+                    LEMRefreshSakuraEffects(activeWindow);
                     return;
                 }
                 UIWindow *window = [FBPToastWindow appKeyWindow];
@@ -1078,6 +1114,7 @@ static void LEMStartProfileDecoration(void) {
                 }
                 lastWindow = window;
                 LEMApplyProfileDecoration(window);
+                LEMRefreshSakuraEffects(activeWindow);
                 LEMApplyEverywhere(window);
             }];
             [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
