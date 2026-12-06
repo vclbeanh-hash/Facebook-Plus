@@ -175,8 +175,8 @@ static char kLEMChristmasSnowEdge;
 static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     if (!glass) return;
     BOOL festive=LEMChristmasTheme();
-    glass.layer.borderWidth=festive ? 1.3 : 0;
-    glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.90].CGColor : NULL;
+    glass.layer.borderWidth=festive ? 0.85 : 0;
+    glass.layer.borderColor=festive ? [LEMChristmasGold() colorWithAlphaComponent:0.65].CGColor : NULL;
     CALayer *snow=objc_getAssociatedObject(glass,&kLEMChristmasSnowEdge);
     if (!festive || !nativeTab || CGRectGetWidth(glass.bounds)<100 || CGRectGetHeight(glass.bounds)<20) {
         [snow removeFromSuperlayer];
@@ -186,7 +186,7 @@ static void LEMChristmasGlass(UIVisualEffectView *glass, BOOL nativeTab) {
     glass.layer.cornerRadius=CGRectGetHeight(glass.bounds)/2;
     glass.layer.cornerCurve=kCACornerCurveContinuous;
     CGFloat radius=CGRectGetHeight(glass.bounds)/2;
-    CGRect frame=CGRectMake(radius*0.55,0,CGRectGetWidth(glass.bounds)-radius*1.1,MIN(10,radius*0.43));
+    CGRect frame=CGRectMake(radius*0.55,0,CGRectGetWidth(glass.bounds)-radius*1.1,MIN(6,radius*0.27));
     if (snow && snow.superlayer==glass.layer && CGRectEqualToRect(snow.frame,frame)) return;
     [snow removeFromSuperlayer]; snow=[CALayer layer];
     LEMPremiumSnowLayer(snow,frame);
@@ -487,9 +487,12 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         if (accessory) accessory.hidden = YES;
         return;
     }
-    NSString *originalName = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
+    BOOL automatic=FBPEnabled(@"lemProfileAutoName");
+    NSString *originalName = automatic ? @"" : [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
     NSString *target = LEMNormalizedName(originalName);
-    if (!target.length) { if (accessory) accessory.hidden = YES; return; }
+    if (!automatic && !target.length) { if (accessory) accessory.hidden = YES; return; }
+    NSMutableArray<NSDictionary *> *autoCandidates=[NSMutableArray array];
+    NSMutableArray<NSValue *> *ownMarkers=[NSMutableArray array], *followerMarkers=[NSMutableArray array];
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     CGRect best = CGRectNull;
@@ -518,6 +521,29 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             if (CGRectIsNull(rect) && v) rect = [v convertRect:v.bounds toView:root];
             if (!CGRectIsNull(rect) && CGRectIntersectsRect(root.bounds, rect)) {
                 if (LEMProfileMarker(label)) [markers addObject:[NSValue valueWithCGRect:rect]];
+                if (automatic) {
+                    NSString *norm=LEMNormalizedName(label);
+                    if ([norm containsString:@"bảng điều khiển"] || [norm containsString:@"professional dashboard"] ||
+                        [norm isEqualToString:@"chỉnh sửa trang cá nhân"] || [norm isEqualToString:@"edit profile"])
+                        [ownMarkers addObject:[NSValue valueWithCGRect:rect]];
+                    if ([norm containsString:@"người theo dõi"] || [norm containsString:@"followers"] ||
+                        [norm containsString:@"đang theo dõi"] || [norm containsString:@"following"])
+                        [followerMarkers addObject:[NSValue valueWithCGRect:rect]];
+                    BOOL plausible=norm.length>=2 && norm.length<=80 && !LEMProfileMarker(label) &&
+                        [norm rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location==NSNotFound &&
+                        [norm rangeOfString:@"..."].location==NSNotFound && [norm rangeOfString:@"…"].location==NSNotFound &&
+                        ![norm containsString:@"người sáng tạo"] && ![norm containsString:@"digital creator"] &&
+                        ![norm containsString:@"chỉnh sửa"] && ![norm containsString:@"edit profile"] &&
+                        rect.size.height>=20 && rect.size.height<=70 && rect.size.width>=50 &&
+                        fabs(CGRectGetMidX(rect)-CGRectGetMidX(root.bounds))<root.bounds.size.width*0.19 &&
+                        CGRectGetMidY(rect)>root.bounds.size.height*0.18 && CGRectGetMidY(rect)<root.bounds.size.height*0.66;
+                    UIView *anchor=v ?: [axOwners objectForKey:element];
+                    if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
+                        id owner=[element accessibilityContainer]; if ([owner isKindOfClass:UIView.class]) anchor=owner;
+                    }
+                    if (plausible && anchor.window==root && autoCandidates.count<100)
+                        [autoCandidates addObject:@{@"name":label,@"rect":[NSValue valueWithCGRect:rect],@"anchor":anchor}];
+                }
                 if ([LEMNormalizedName(label) isEqualToString:target] &&
                     rect.size.height >= 17 && rect.size.height <= 90 &&
                     rect.size.width >= 35 && CGRectGetMidY(rect) > 100 &&
@@ -551,6 +577,26 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             }
         }
     }
+    if (automatic) {
+        // Own-profile actions and the centered follower row must both appear
+        // below the candidate. No global account lookup or stored auto-name.
+        for (NSDictionary *item in autoCandidates) {
+            CGRect r=[item[@"rect"] CGRectValue]; CGFloat nearest=CGFLOAT_MAX;
+            for (NSValue *value in followerMarkers) {
+                CGRect m=value.CGRectValue; CGFloat delta=CGRectGetMidY(m)-CGRectGetMidY(r);
+                if (delta>=15 && delta<=85 && fabs(CGRectGetMidX(m)-CGRectGetMidX(root.bounds))<root.bounds.size.width*0.22) nearest=MIN(nearest,delta);
+            }
+            if (nearest==CGFLOAT_MAX) continue;
+            BOOL own=NO;
+            for (NSValue *value in ownMarkers) {
+                CGFloat delta=CGRectGetMidY(value.CGRectValue)-CGRectGetMidY(r);
+                if (delta>nearest && delta<260) {own=YES;break;}
+            }
+            if (!own) continue;
+            CGFloat candidate=MIN(r.size.height,48.0)*2-fabs(CGRectGetMidX(r)-CGRectGetMidX(root.bounds))*0.4-nearest*0.45;
+            if (candidate>score) { score=candidate; best=r; bestAnchor=item[@"anchor"]; originalName=item[@"name"]; }
+        }
+    }
     BOOL hasProfileMarker = NO;
     if (!CGRectIsNull(best)) {
         for (NSValue *value in markers) {
@@ -567,7 +613,9 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     UIImage *customEmoji = LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage();
     BOOL labeled = selected == 5 && !customEmoji;
     CGFloat width = size + (labeled ? 39.0 : 0.0);
+    if (LEMChristmasTheme()) {size=MIN(size,18.0); width=size+(labeled?39.0:0.0);}
     CGFloat gap = MAX(0.0, MIN(32.0, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
+    if (LEMChristmasTheme()) gap=MIN(gap,8.0);
     CGFloat vertical = MAX(-12.0, MIN(12.0, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
     // Some AX containers span the whole heading. Estimate text width only
     // for centered, broad containers; never draw beyond the screen.
@@ -801,7 +849,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSInteger index = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     UIImage *customEmoji = LEMDecorativeEmojiImage();
     NSString *symbol = LEMDecorativeSymbol(index);
-    NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
+    NSString *target = FBPEnabled(@"lemProfileAutoName") ? @"" : LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
     if (!FBPEnabled(@"lemProfileDecorationEnabled") || !FBPEnabled(@"lemBadgeEverywhere") ||
         (!symbol.length && !customEmoji) || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearEverywhere(root); return;
@@ -1798,8 +1846,10 @@ static void LEMRemovePetals(void) {
 static void LEMShowPetals(UIWindow *window) {
     NSInteger style=MAX(0,MIN(7,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraFlowerStyle"]));
     NSInteger density=MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemSakuraDensity"]));
-    NSUInteger count=density==0?12:density==1?20:30;
-    NSString *signature=[NSString stringWithFormat:@"%ld/%lu",(long)style,(unsigned long)count];
+    BOOL clean=LEMChristmasTheme();
+    NSUInteger count=clean?(density==0?8:density==1?12:16):(density==0?12:density==1?20:30);
+    if (clean) style=4;
+    NSString *signature=[NSString stringWithFormat:@"%ld/%lu/%d",(long)style,(unsigned long)count,clean];
     if (gLEMPetalOverlay.superview==window && CGRectEqualToRect(gLEMPetalOverlay.frame,window.bounds) &&
         [gLEMPetalSignature isEqualToString:signature]) return;
     LEMRemovePetals();
@@ -1811,10 +1861,10 @@ static void LEMShowPetals(UIWindow *window) {
     if (w<100 || h<100) {LEMRemovePetals(); return;}
     for (NSUInteger i=0;i<count;i++) {
         NSInteger particleStyle=style==7?(i%12<9?3:i%12==9?5:i%12==10?7:8):(style==3?(i%3==0?1:0):(style>=4?style-1:style));
-        CGFloat size=(style==7 && particleStyle==3)?(5+(i%5)*2.1):(11+(i%5)*2.5);
+        CGFloat size=clean?(3.5+(i%5)*1.25):((style==7 && particleStyle==3)?(5+(i%5)*2.1):(11+(i%5)*2.5));
         UIImageView *petal=[[UIImageView alloc] initWithImage:LEMSakuraParticle(particleStyle)];
         petal.frame=CGRectMake(0,-40,size,size);
-        petal.alpha=0.66+(i%4)*0.07;
+        petal.alpha=clean?(0.38+(i%4)*0.10):(0.66+(i%4)*0.07);
         [overlay addSubview:petal];
         CGFloat x=14+(w-28)*(i+0.5)/count;
         CGFloat drift=(i%2==0?1:-1)*(22+(i%7)*6);
@@ -1827,7 +1877,7 @@ static void LEMShowPetals(UIWindow *window) {
         CABasicAnimation *spin=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         spin.fromValue=@0; spin.toValue=@((i%2==0?1:-1)*6.2831853);
         CAAnimationGroup *group=[CAAnimationGroup animation];
-        group.duration=10+(i%7)*1.35; fall.duration=group.duration; spin.duration=group.duration;
+        group.duration=(clean?15:10)+(i%7)*1.35; fall.duration=group.duration; spin.duration=group.duration;
         group.animations=@[fall,spin]; group.repeatCount=HUGE_VALF;
         group.beginTime=[petal.layer convertTime:CACurrentMediaTime() fromLayer:nil]-(group.duration*((CGFloat)((i*7)%count)/count));
         [petal.layer addAnimation:group forKey:@"lem.sakura.fall"];
@@ -1838,46 +1888,11 @@ static void LEMShowPetals(UIWindow *window) {
 static NSMapTable<UIView *, CALayer *> *gLEMChristmasFrames;
 static __weak UIView *gLEMChristmasEmptyCover;
 static CALayer *gLEMChristmasCoverArt;
+static __weak CALayer *gLEMCleanCoverGradient;
 static char kLEMChristmasAvatarFlag;
 static BOOL gLEMChristmasProfileVisible;
 static __weak UIView *gLEMChristmasLastAvatar;
 static CFAbsoluteTime gLEMChristmasProfileSeenAt;
-static UIImage *LEMChristmasMoonArt(void) {
-    static UIImage *art; static dispatch_once_t once;
-    dispatch_once(&once,^{
-        UIGraphicsImageRenderer *r=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(100,76)];
-        art=[r imageWithActions:^(UIGraphicsImageRendererContext *ctx){
-            CGContextRef cg=ctx.CGContext;
-            CGContextSaveGState(cg);
-            CGContextSetShadowWithColor(cg,CGSizeZero,9,[UIColor colorWithRed:1 green:0.67 blue:0.22 alpha:0.85].CGColor);
-            [[UIColor colorWithRed:1 green:0.88 blue:0.60 alpha:1] setFill];
-            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(27,3,46,46)] fill];
-            CGContextRestoreGState(cg);
-            [[UIColor colorWithRed:0.82 green:0.57 blue:0.28 alpha:0.16] setFill];
-            for (NSUInteger i=0;i<7;i++) {
-                CGFloat x=37+(i*13)%24,y=12+(i*17)%25;
-                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x,y,4+i%4,3+i%4)] fill];
-            }
-            for (NSUInteger i=0;i<8;i++) {
-                CGFloat x=4+i*13, h=13+(i*7)%17;
-                UIBezierPath *tree=[UIBezierPath bezierPath];
-                [tree moveToPoint:CGPointMake(x,70-h)];
-                [tree addLineToPoint:CGPointMake(x-7,70)];
-                [tree addLineToPoint:CGPointMake(x+7,70)]; [tree closePath];
-                [[UIColor colorWithRed:0.13 green:0.28 blue:0.20 alpha:0.98] setFill]; [tree fill];
-                [[UIColor colorWithRed:0.94 green:0.91 blue:0.83 alpha:0.9] setFill];
-                UIBezierPath *cap=[UIBezierPath bezierPath];
-                [cap moveToPoint:CGPointMake(x,70-h)]; [cap addLineToPoint:CGPointMake(x-3,70-h+7)];
-                [cap addLineToPoint:CGPointMake(x+3,70-h+7)]; [cap closePath]; [cap fill];
-            }
-            [[UIColor colorWithRed:0.98 green:0.93 blue:0.86 alpha:1] setFill];
-            UIBezierPath *hill=[UIBezierPath bezierPath]; [hill moveToPoint:CGPointMake(0,71)];
-            [hill addQuadCurveToPoint:CGPointMake(100,69) controlPoint:CGPointMake(48,59)];
-            [hill addLineToPoint:CGPointMake(100,76)]; [hill addLineToPoint:CGPointMake(0,76)]; [hill closePath]; [hill fill];
-        }];
-    }); return art;
-}
-// Original vector sleigh illustration; transparent background, no moon.
 static UIImage *LEMChristmasSleighArt(void) {
     static UIImage *art; static dispatch_once_t once;
     dispatch_once(&once,^{
@@ -2151,7 +2166,7 @@ static void LEMChristmasClearFrames(void) {
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer];
     [gLEMChristmasFrames removeAllObjects];
     [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil;
-    [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=nil;
+    [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=nil; gLEMCleanCoverGradient=nil;
     gLEMChristmasProfileVisible=NO; gLEMChristmasLastAvatar=nil; gLEMChristmasProfileSeenAt=0;
 }
 static void LEMChristmasFrame(UIView *v, BOOL avatar) {
@@ -2202,6 +2217,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     NSMutableArray<UIView *> *visibleNodes=[NSMutableArray array];
     BOOL profileMarker=NO,profileOwnMarker=NO;
     UIView *emptyCover=nil;
+    CALayer *coverGradient=nil;
     for (NSUInteger i=0;i<queue.count && i<1800;i++) {
         UIView *v=queue[i];
         if (v.hidden || v.alpha<0.05 || v==gLEMPetalOverlay || v==gLEMChristmasMoon ||
@@ -2278,7 +2294,7 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
             for (NSUInteger j=0;j<layers.count && j<180;j++) {
                 CALayer *layer=layers[j];
                 if (layer==gLEMChristmasCoverArt) continue;
-                if (layer.contents) {media=YES;break;}
+                if (layer.contents && layer.bounds.size.width>=r.size.width*0.70 && layer.bounds.size.height>=r.size.height*0.70) {media=YES;break;}
                 if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=r.size.width*0.85 && layer.bounds.size.height>=r.size.height*0.85) {
                     BOOL neutral=YES; NSArray *colors=((CAGradientLayer *)layer).colors;
                     if (colors.count<2) neutral=NO;
@@ -2286,12 +2302,12 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
                         CGFloat rr=0,gg=0,bb=0,aa=0;
                         if (![[UIColor colorWithCGColor:(__bridge CGColorRef)c] getRed:&rr green:&gg blue:&bb alpha:&aa] || MAX(rr,MAX(gg,bb))-MIN(rr,MIN(gg,bb))>0.09) {neutral=NO;break;}
                     }
-                    if (!bloks || neutral) placeholder=layer;
+                    if (neutral) placeholder=layer;
                 }
                 [layers addObjectsFromArray:layer.sublayers ?: @[]];
             }
             // Prefer a directly hosted gradient so decorations stay below controls.
-            if (!media && placeholder && placeholder.superlayer==candidate.layer) {emptyCover=candidate;break;}
+            if (!media && placeholder && placeholder.superlayer) {emptyCover=candidate;coverGradient=placeholder;break;}
         }
     }
     if (!gLEMChristmasProfileVisible) emptyCover=nil;
@@ -2307,20 +2323,20 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
         }
         FBPTraceLine(@"[LEM Noel] profile cover=%@ avatars=%lu candidates=%@",emptyCover?NSStringFromClass(emptyCover.class):@"none",(unsigned long)avatars.count,[candidates componentsJoinedByString:@"; "]);
     }
-    if (gLEMChristmasEmptyCover!=emptyCover || (emptyCover && !CGRectEqualToRect(gLEMChristmasCoverArt.frame,emptyCover.bounds))) {
-        [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil; gLEMChristmasEmptyCover=emptyCover;
-        if (emptyCover) {
-            CAGradientLayer *sky=[CAGradientLayer layer]; sky.frame=emptyCover.bounds;
-            sky.colors=@[(__bridge id)LEMThemeColor(@"#210709",0x210709).CGColor,(__bridge id)LEMThemeColor(@"#59191D",0x59191D).CGColor];
-            CALayer *scene=[CALayer layer]; scene.contents=(__bridge id)LEMChristmasMoonArt().CGImage;
-            scene.contentsGravity=kCAGravityResizeAspect;
-            CGFloat w=MIN(sky.bounds.size.width*0.7,sky.bounds.size.height*1.3);
-            scene.frame=CGRectMake((sky.bounds.size.width-w)/2,0,w,sky.bounds.size.height);
-            [sky addSublayer:scene];
-            CALayer *gradient=nil;
-            for (CALayer *layer in emptyCover.layer.sublayers) if ([layer isKindOfClass:CAGradientLayer.class] && layer.bounds.size.width>=emptyCover.bounds.size.width*0.85) {gradient=layer;break;}
-            if (gradient) [emptyCover.layer insertSublayer:sky above:gradient];
-            else [emptyCover.layer insertSublayer:sky atIndex:0];
+    CGRect coverFrame=coverGradient?coverGradient.frame:emptyCover.bounds;
+    CALayer *coverHost=coverGradient?coverGradient.superlayer:emptyCover.layer;
+    if (gLEMChristmasEmptyCover!=emptyCover || gLEMCleanCoverGradient!=coverGradient ||
+        (emptyCover && (gLEMChristmasCoverArt.superlayer!=coverHost || !CGRectEqualToRect(gLEMChristmasCoverArt.frame,coverFrame)))) {
+        [gLEMChristmasCoverArt removeFromSuperlayer]; gLEMChristmasCoverArt=nil;
+        gLEMChristmasEmptyCover=emptyCover; gLEMCleanCoverGradient=coverGradient;
+        if (emptyCover && coverHost) {
+            CAGradientLayer *sky=[CAGradientLayer layer]; sky.frame=coverFrame;
+            sky.colors=@[(__bridge id)LEMThemeColor(@"#210C0F",0x210C0F).CGColor,
+                (__bridge id)LEMThemeColor(@"#48212F",0x48212F).CGColor,
+                (__bridge id)LEMThemeColor(@"#38161B",0x38161B).CGColor];
+            sky.locations=@[@0,@0.60,@1];
+            if (coverGradient) [coverHost insertSublayer:sky above:coverGradient];
+            else [coverHost insertSublayer:sky atIndex:0];
             gLEMChristmasCoverArt=sky;
         }
     }
@@ -2352,8 +2368,8 @@ static void LEMChristmasDeluxeScan(UIWindow *window) {
     for (UIView *v in gLEMChristmasFrames.keyEnumerator.allObjects) if (![seen containsObject:v]) {
         [[gLEMChristmasFrames objectForKey:v] removeFromSuperlayer]; [gLEMChristmasFrames removeObjectForKey:v];
     }
-    if (!gLEMChristmasProfileVisible) LEMLayoutChristmasSleigh(gLEMBrandView);
-    // On profile, the sleigh stays with its hidden/detached feed header, not with the profile window.
+    if (!gLEMChristmasProfileVisible && feedVisible) LEMLayoutChristmasSleigh(gLEMBrandView);
+    else { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; }
 }
 
 static void LEMRefreshSakuraEffects(UIWindow *window) {
