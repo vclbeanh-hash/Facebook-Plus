@@ -134,43 +134,79 @@ static void LEMBadgeProbe(void) {
     FBPTraceLine(@"[LEM badge probe] finished: %lu classes; metadata only", (unsigned long)reported);
 }
 
-static UIViewController *LEMBadgePreviewController(void) {
-    UIViewController *vc = [UIViewController new];
-    vc.title = @"LEM Badge · Mô phỏng";
-    vc.view.backgroundColor = UIColor.systemBackgroundColor;
+@interface FBPDECORSettingsController : UIViewController
+@end
+
+@implementation FBPDECORSettingsController
+- (void)decorationChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:@"LEMProfileDecorationEnabled"];
+}
+- (void)diagnosticChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:@"LEMProfileDiagnosticsEnabled"];
+}
+- (UIStackView *)rowWithTitle:(NSString *)title toggle:(UISwitch *)toggle {
+    UILabel *label = [UILabel new];
+    label.text = title;
+    label.textColor = UIColor.labelColor;
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    label.numberOfLines = 0;
+    [toggle setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label,toggle]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 12;
+    return row;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"LEM · Trang trí cục bộ";
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
     UILabel *name = [UILabel new];
     name.text = @"Tên tài khoản";
     name.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
     name.textColor = UIColor.labelColor;
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
-    UIImage *symbol = [UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:cfg];
-    UIImageView *badge = [[UIImageView alloc] initWithImage:symbol];
-    badge.tintColor = [UIColor colorWithRed:8.0/255.0 green:102.0/255.0 blue:252.0/255.0 alpha:1];
-    badge.contentMode = UIViewContentModeScaleAspectFit;
-    badge.accessibilityLabel = @"Biểu tượng trang trí, không phải xác minh";
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[name, badge]];
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 5;
+    UILabel *marker = [UILabel new];
+    marker.text = @"LEM";
+    marker.textColor = UIColor.whiteColor;
+    marker.backgroundColor = [UIColor colorWithRed:0.36 green:0.22 blue:0.62 alpha:1.0];
+    marker.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+    marker.textAlignment = NSTextAlignmentCenter;
+    marker.layer.cornerRadius = 5;
+    marker.clipsToBounds = YES;
+    UIStackView *preview = [[UIStackView alloc] initWithArrangedSubviews:@[name,marker]];
+    preview.axis = UILayoutConstraintAxisHorizontal;
+    preview.alignment = UIStackViewAlignmentCenter;
+    preview.spacing = 5;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    UISwitch *enabled = [UISwitch new];
+    enabled.on = ![defaults objectForKey:@"LEMProfileDecorationEnabled"] || [defaults boolForKey:@"LEMProfileDecorationEnabled"];
+    [enabled addTarget:self action:@selector(decorationChanged:) forControlEvents:UIControlEventValueChanged];
+    UISwitch *diagnostic = [UISwitch new];
+    diagnostic.on = [defaults boolForKey:@"LEMProfileDiagnosticsEnabled"];
+    [diagnostic addTarget:self action:@selector(diagnosticChanged:) forControlEvents:UIControlEventValueChanged];
     UILabel *note = [UILabel new];
-    note.text = @"Bản xem trước cục bộ. Không thay đổi trạng thái xác minh Meta. Chưa gắn vào bài viết hoặc bình luận. Đã ghi metadata giao diện vào Logs.";
+    note.text = @"Mẫu nhãn trang trí LEM. Không phải xác minh Meta. Có thể bật/tắt mà không cài lại. Chẩn đoán chỉ ghi kích thước và vị trí giao diện, không ghi tên hoặc ID. Khi bật chẩn đoán, quay lại trang cá nhân rồi xuất Logs.";
     note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     note.textColor = UIColor.secondaryLabelColor;
     note.numberOfLines = 0;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[row, note]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[preview, [self rowWithTitle:@"Trang trí LEM" toggle:enabled], [self rowWithTitle:@"Chẩn đoán bố cục" toggle:diagnostic], note]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.alignment = UIStackViewAlignmentLeading;
-    stack.spacing = 16;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 22;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [vc.view addSubview:stack];
+    [self.view addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:28],
-        [stack.leadingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.leadingAnchor],
-        [stack.trailingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.trailingAnchor],
-        [badge.widthAnchor constraintEqualToConstant:16],
-        [badge.heightAnchor constraintEqualToConstant:16]
+        [stack.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:28],
+        [stack.leadingAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.trailingAnchor],
+        [marker.widthAnchor constraintEqualToConstant:44],
+        [marker.heightAnchor constraintEqualToConstant:18]
     ]];
-    return vc;
+}
+@end
+
+static UIViewController *LEMBadgePreviewController(void) {
+    return [FBPDECORSettingsController new];
 }
 
 #pragma mark - Icon loading
@@ -973,7 +1009,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
-                FBPActionRow(kActionLEMBadge, @"LEM Badge", @"Xem mẫu và chẩn đoán giao diện", @"checkmark.seal", NO),
+                FBPActionRow(kActionLEMBadge, @"LEM · Trang trí", @"Bật tắt và chẩn đoán giao diện", @"tag", NO),
             ]),
         ]},
         @{ kRowTitle : FBPL(@"cat.sidebar.title"), kRowDesc : FBPL(@"cat.sidebar.summary"),
