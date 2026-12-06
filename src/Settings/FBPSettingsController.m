@@ -82,6 +82,7 @@ static NSString *const kActionDownloads   = @"downloads";
 static NSString *const kActionLogExport  = @"logExport";
 static NSString *const kActionLogClear   = @"logClear";
 static NSString *const kActionPlusMode   = @"plusMode";
+static NSString *const kActionLEMBadge = @"lemBadgePreview";
 
 static NSString *const kCellIdentifier = @"fbp.settings.row";
 static NSString *const kTelegramURL    = @"https://t.me/ReFacebookPlus";
@@ -90,6 +91,87 @@ static NSString *const kTelegramURL    = @"https://t.me/ReFacebookPlus";
 // out against, so it tracks whatever inset UIKit draws the card with. This is
 // the hard floor for when those margins come back at zero.
 static const CGFloat kContentFloor = 12.0;
+
+#pragma mark - LEM local badge preview and metadata probe
+
+// Only class and method metadata: no instance getters, names, IDs, tokens or text.
+static void LEMBadgeProbe(void) {
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    NSUInteger reported = 0;
+    for (unsigned int i = 0; classes && i < count && reported < 60; i++) {
+        Class cls = classes[i];
+        NSString *name = NSStringFromClass(cls);
+        if (![name hasPrefix:@"FB"] && ![name hasPrefix:@"BK"]) continue;
+        NSString *lower = name.lowercaseString;
+        BOOL relevant = [lower containsString:@"richtext"] ||
+            [lower containsString:@"author"] || [lower containsString:@"verified"] ||
+            [lower containsString:@"profileheader"] || [lower containsString:@"usersession"] ||
+            [lower containsString:@"commentheader"] || [lower containsString:@"accountsession"];
+        if (!relevant) continue;
+        unsigned int n = 0;
+        Method *methods = class_copyMethodList(cls, &n);
+        NSMutableArray<NSString *> *hits = [NSMutableArray array];
+        for (unsigned int j = 0; methods && j < n && hits.count < 12; j++) {
+            SEL sel = method_getName(methods[j]);
+            NSString *selector = NSStringFromSelector(sel);
+            NSString *key = selector.lowercaseString;
+            if ([key containsString:@"attributed"] || [key containsString:@"author"] ||
+                [key containsString:@"userid"] || [key containsString:@"viewerid"] ||
+                [key containsString:@"actorid"] || [key containsString:@"verified"] ||
+                [key containsString:@"badge"] || [key containsString:@"layout"]) {
+                const char *types = method_getTypeEncoding(methods[j]);
+                [hits addObject:[NSString stringWithFormat:@"%@ %s", selector, types ?: ""]];
+            }
+        }
+        free(methods);
+        if (hits.count) {
+            FBPTraceLine(@"[LEM badge probe] %@: %@", name, [hits componentsJoinedByString:@"; "]);
+            reported++;
+        }
+    }
+    free(classes);
+    FBPTraceLine(@"[LEM badge probe] finished: %lu classes; metadata only", (unsigned long)reported);
+}
+
+static UIViewController *LEMBadgePreviewController(void) {
+    UIViewController *vc = [UIViewController new];
+    vc.title = @"LEM Badge";
+    vc.view.backgroundColor = UIColor.systemBackgroundColor;
+    UILabel *name = [UILabel new];
+    name.text = @"Tên tài khoản";
+    name.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    name.textColor = UIColor.labelColor;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+    UIImage *symbol = [UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:cfg];
+    UIImageView *badge = [[UIImageView alloc] initWithImage:symbol];
+    badge.tintColor = [UIColor colorWithRed:0.03 green:0.47 blue:0.95 alpha:1];
+    badge.contentMode = UIViewContentModeScaleAspectFit;
+    badge.accessibilityLabel = @"Biểu tượng trang trí, không phải xác minh";
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[name, badge]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 4;
+    UILabel *note = [UILabel new];
+    note.text = @"Bản xem trước cục bộ. Không thay đổi trạng thái xác minh Meta. Chưa gắn vào bài viết hoặc bình luận. Đã ghi metadata giao diện vào Logs.";
+    note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    note.textColor = UIColor.secondaryLabelColor;
+    note.numberOfLines = 0;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[row, note]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentLeading;
+    stack.spacing = 16;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [vc.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:28],
+        [stack.leadingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.trailingAnchor],
+        [badge.widthAnchor constraintEqualToConstant:17],
+        [badge.heightAnchor constraintEqualToConstant:17]
+    ]];
+    return vc;
+}
 
 #pragma mark - Icon loading
 
@@ -882,6 +964,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
+                FBPActionRow(kActionLEMBadge, @"LEM Badge", @"Xem mẫu và chẩn đoán giao diện", @"checkmark.seal", NO),
             ]),
         ]},
         @{ kRowTitle : FBPL(@"cat.sidebar.title"), kRowDesc : FBPL(@"cat.sidebar.summary"),
@@ -1021,6 +1104,9 @@ static NSArray<NSDictionary *> *FBPCategories(void) {
         [self clearCache];
     } else if ([action isEqualToString:kActionAppIcon]) {
         [self.navigationController pushViewController:[[FBPAppIconController alloc] init] animated:YES];
+    } else if ([action isEqualToString:kActionLEMBadge]) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ LEMBadgeProbe(); });
+        [self.navigationController pushViewController:LEMBadgePreviewController() animated:YES];
     } else if ([action isEqualToString:kActionFonts]) {
         [self.navigationController pushViewController:[[FBPFontController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionLanguage]) {
