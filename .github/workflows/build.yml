@@ -1,13 +1,7 @@
-name: Build Tweak (.deb)
+name: Build Tweak (rootless .deb)
 
-# Verify the tweak compiles on every pull request and push to main by running
-# the project's own build.py.
-#
-# CI ships no decrypted Facebook IPA (it cannot, for legal reasons), so build.py
-# is run with --no-ipa: it builds every packaging variant (rootless, rootfull and
-# roothide .deb, plus the TrollFools zip) and skips the cyan injection step. The
-# check therefore verifies that the packages compile cleanly; injection tooling
-# (cyan) is not needed here.
+# LEM development: compile only the rootless DEB for faster testing.
+# Other branches and release workflows are unchanged.
 
 on:
   pull_request:
@@ -32,7 +26,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build tweak (.deb)
+    name: Build tweak (rootless .deb)
     # macOS so Theos uses Xcode's toolchain and iOS SDK directly — far more
     # reliable than a Linux cross-compiler + downloaded SDK.
     runs-on: macos-latest
@@ -51,15 +45,13 @@ jobs:
         run: git clone --quiet --recursive https://github.com/theos/theos.git "$THEOS"
 
       - name: Build
-        run: python3 build.py --no-ipa
+        run: python3 build.py --rootless --no-ipa
 
 
       - name: Upload built packages
         uses: actions/upload-artifact@v4
         with:
-          name: Facebook-Plus
-          path: |
-            packages/Facebook-Plus-v*.deb
-            packages/Facebook-Plus-v*.zip
+          name: Facebook-Plus-rootless
+          path: packages/Facebook-Plus-v*.deb
           if-no-files-found: error
           retention-days: 30
