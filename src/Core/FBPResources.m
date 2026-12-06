@@ -89,12 +89,20 @@ static NSString *FBPBundleBesideCode(void) {
 
 @end
 
+// Rootless CI compiles the original settings PNGs into the dylib as a fallback.
+#if __has_include("FBPEmbeddedImages.generated.h")
+#import "FBPEmbeddedImages.generated.h"
+#else
+static UIImage *FBPEmbeddedImage(NSString *name) { (void)name; return nil; }
+#endif
+
 @implementation UIImage (FBPlus)
 
 + (UIImage *)fbp_imageNamed:(NSString *)name {
     UIImage *image = [UIImage imageNamed:name
                                 inBundle:NSBundle.fbp_resourceBundle
            compatibleWithTraitCollection:nil];
+    if (!image) image = FBPEmbeddedImage(name);
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
