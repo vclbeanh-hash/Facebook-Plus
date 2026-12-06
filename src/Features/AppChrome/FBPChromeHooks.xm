@@ -242,6 +242,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
+    if (nativeTab && LEMChristmasTheme()) tint.backgroundColor=[LEMThemeColor(@"#35151C",0x35151C) colorWithAlphaComponent:0.80-0.18*transparency];
     LEMChristmasGlass(glass,nativeTab);
 }
 static void LEMApplyGlass(UIView *bar) {
@@ -407,6 +408,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
+    if (LEMChristmasTheme()) glass.contentView.backgroundColor=[LEMThemeColor(@"#35151C",0x35151C) colorWithAlphaComponent:0.80-0.18*transparency];
     LEMChristmasGlass(glass,YES);
 }
 
@@ -1246,6 +1248,32 @@ static BOOL LEMHeaderHasOtherTitle(UIView *root, UIWindow *window) {
     }
     return NO;
 }
+// Only trust an explicitly selected, identifiable tab. Unknown tab items
+// do not veto the genuine feed wordmark.
+static BOOL LEMKnownOtherTabSelected(UIWindow *window) {
+    if (!window) return NO;
+    CGFloat bottom=CGRectGetHeight(window.bounds);
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:window.subviews];
+    for (NSUInteger i=0;i<queue.count && i<650;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.05 || v.layer.opacity<0.05) continue;
+        CGRect r=[v convertRect:v.bounds toView:window];
+        if (CGRectGetMaxY(r)<bottom-150 || CGRectGetMinY(r)>bottom) continue;
+        [queue addObjectsFromArray:v.subviews];
+        NSString *cn=NSStringFromClass(v.class).lowercaseString;
+        if (![cn containsString:@"tabbaritem"] && ![cn containsString:@"tabitem"] && ![cn containsString:@"tabbarbutton"]) continue;
+        BOOL selected=(v.accessibilityTraits & UIAccessibilityTraitSelected)!=0 ||
+            ([v isKindOfClass:UIControl.class] && ((UIControl *)v).selected);
+        if (!selected) continue;
+        NSString *ident=v.accessibilityIdentifier.lowercaseString ?: @"";
+        if (LEMNonFeedTitle(v.accessibilityLabel) ||
+            ([ident containsString:@"tab"] &&
+            ([ident containsString:@"group"] || [ident containsString:@"profile"] ||
+             [ident containsString:@"reel"] || [ident containsString:@"notification"] ||
+             [ident containsString:@"marketplace"] || [ident containsString:@"friend"]))) return YES;
+    }
+    return NO;
+}
 static BOOL gLEMBrandBlockedByTitle;
 static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
     if (gLEMBrandBlockedByTitle || !logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
@@ -1362,7 +1390,7 @@ static void LEMRefreshWordmark(UIWindow *window) {
         UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
         LEMRestoreWordmark(); return;
     }
-    gLEMBrandBlockedByTitle=LEMHeaderHasOtherTitle(window,window);
+    gLEMBrandBlockedByTitle=LEMKnownOtherTabSelected(window) || LEMHeaderHasOtherTitle(window,window);
     if (gLEMBrandBlockedByTitle) { LEMRestoreWordmark(); return; }
     UIView *current=gLEMBrandView;
     if (LEMBrandGeometry(current,window)) { LEMStudioBrand(current); return; }
