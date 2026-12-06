@@ -19,6 +19,29 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
 - (instancetype)init {
     if ((self = [super init])) {
         _defaults = [[NSUserDefaults alloc] initWithSuiteName:kSuiteName];
+        NSDictionary *saved=[_defaults persistentDomainForName:kSuiteName] ?: @{};
+        // Preserve effective settings from versions with the hidden master gate.
+        if (![saved[@"lemStudioIndependentV1"] boolValue]) {
+            BOOL oldOn=[saved[@"lemStudioEnabled"] boolValue];
+            BOOL oldSakura=oldOn && (saved[@"lemStudioSakura"] ? [saved[@"lemStudioSakura"] boolValue] : YES);
+            BOOL oldPink=oldOn && (saved[@"lemStudioPink"] ? [saved[@"lemStudioPink"] boolValue] : YES);
+            [_defaults setBool:oldSakura forKey:@"lemStudioSakura"];
+            [_defaults setBool:oldPink && !oldSakura forKey:@"lemStudioPink"];
+            [_defaults setBool:oldOn && (saved[@"lemStudioBranding"] ? [saved[@"lemStudioBranding"] boolValue] : YES) forKey:@"lemStudioBranding"];
+            if (!oldOn) {
+                [_defaults setDouble:0 forKey:@"lemStudioMotion"];
+                [_defaults setBool:NO forKey:@"lemStudioRotate"];
+            }
+            if (!oldSakura) [_defaults setBool:NO forKey:@"lemSakuraPetals"];
+            [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
+        }
+        // Migrate only the exact old Christmas preset, not a custom palette.
+        if ([saved[@"lemThemeName"] isEqual:@"Noel 🎄"] &&
+            [saved[@"lemThemeBase"] isEqual:@"#0D2019"] &&
+            [saved[@"lemThemeCard"] isEqual:@"#382025"]) {
+            [_defaults setObject:@"#210C0F" forKey:@"lemThemeBase"];
+            [_defaults setObject:@"#38161B" forKey:@"lemThemeCard"];
+        }
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
@@ -46,7 +69,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyNoReelsRecommended : @YES,
         FBPKeyConfirmComment   : @NO,
         FBPKeyConfirmFriend    : @NO,
-        FBPKeyConfirmShare     : @NO,
+        FBPKeyConfirmShare     : @YES,
         FBPKeyConfirmFollow    : @NO,
         FBPKeyConfirmPost      : @NO,
         FBPKeyReelsDownloaderEnabled : @YES,
@@ -56,14 +79,14 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyAnonymousStories : @YES,
         FBPKeyNoAutoNext       : @YES,
         FBPKeyFeedLike         : @YES,
-        FBPKeyOLED             : @NO,
+        FBPKeyOLED             : @YES,
         FBPKeyOLEDDividers     : @YES,
         // Off by default: both hide a whole left-menu section, and a section
         // whose run cannot be bounded took the rest of the menu with it.
         FBPKeyHideSidebarUpgrades     : @NO,
         FBPKeyHideSidebarAlsoFromMeta : @NO,
         FBPKeyGlassTabBar      : @NO,
-        FBPKeyDisableHDR       : @NO,
+        FBPKeyDisableHDR       : @YES,
         // Off by default: this unlocks Facebook's paid subscriber UI (and the
         // Meta AI quotas) for preview, so it stays a deliberate opt-in rather
         // than something installing the tweak silently switches on.
@@ -75,11 +98,11 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyLinksInSafari    : @YES,
         // The diagnostic log is kept across launches by default; everything the
         // tweak does is captured into it, so there are no per-feature log toggles.
-        FBPKeyLogsKeep         : @YES,
+        FBPKeyLogsKeep         : @NO,
         FBPKeyOLEDGreyDiag     : @NO,
         FBPKeyKeychainRebind   : @YES,
         FBPKeyNotifClientSync  : @YES,
-        FBPKeyNotifyUpdates    : @YES,
+        FBPKeyNotifyUpdates    : @NO,
         // Off: sweeping on every launch makes a cold start of every start, and
         // the schedule below covers the same ground without that cost.
         FBPKeyAutoClearCache   : @NO,
@@ -87,7 +110,48 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         // A day is enough to keep the caches from growing without throwing
         // away what the app just prefetched.
         FBPKeyCacheSchedule    : @"24",
-        FBPKeyIntroduced       : @NO,
+        FBPKeyIntroduced       : @YES,
+        FBPKeyLanguage         : @"vi",
+        @"lemGlassEnabled"     : @YES,
+        @"lemGlassTransparency": @0.70,
+        @"lemSmartPerformance" : @YES,
+        @"lemPureGlass"        : @YES,
+        @"lemGlassComments"    : @NO,
+        @"lemHideReelsTab"     : @NO,
+        @"lemHideGroupsTab"    : @NO,
+        @"lemHideMarketplaceTab": @NO,
+        @"lemHideFriendsTab"   : @NO,
+        @"lemFaceIDLock"       : @NO,
+        @"lemStudioIndependentV1": @YES,
+        @"lemStudioPink": @NO,
+        @"lemStudioSakura": @NO,
+        @"lemThemeName": @"Sakura",
+        @"lemThemeBase": @"#160E18",
+        @"lemThemeCard": @"#251925",
+        @"lemSakuraAccent": @YES,
+        @"lemSakuraPetals": @NO,
+        @"lemChristmasLights": @YES,
+        @"lemSakuraFlowerStyle": @0,
+        @"lemSakuraDensity": @1,
+        @"lemStudioColor": @"#FF79B0",
+        @"lemStudioBranding": @NO,
+        @"lemStudioBrand": @"lembook",
+        @"lemStudioMotion": @0,
+        @"lemStudioSpeed": @1.0,
+        @"lemStudioRotate": @NO,
+        @"lemStudioSequence": @"🐰 🌸 🦋 💖",
+        @"lemBadgePreviewIndex": @0,
+        @"lemBadgePreviewPalette": @0,
+        @"lemBadgePreviewSize" : @19,
+        @"lemBadgePreviewGlow" : @NO,
+        @"lemBadgeEmoji"       : @"",
+        @"lemBadgePreviewImage": @"",
+        @"lemBadgeGap"         : @14,
+        @"lemBadgeVertical"    : @0,
+        @"lemProfileDecorationEnabled": @NO,
+        @"lemProfileAutoName": @YES,
+        @"lemBadgeEverywhere": @NO,
+        @"lemProfileDecorationName": @"",
     };
 }
 
@@ -120,8 +184,12 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
     }
 }
 
-- (void)commit {
+- (void)commitLocal {
     [_defaults synchronize];
+}
+
+- (void)commit {
+    [self commitLocal];
     [NSNotificationCenter.defaultCenter
         postNotificationName:FBPSettingsDidChangeNotification
                       object:nil];
@@ -132,6 +200,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
     [_defaults removePersistentDomainForName:kSuiteName];
     [_defaults registerDefaults:[self.class defaultValues]];
     [_defaults setBool:introduced forKey:FBPKeyIntroduced];
+    [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
     [self commit];
 }
 

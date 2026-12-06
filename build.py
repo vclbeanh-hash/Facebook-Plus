@@ -201,6 +201,7 @@ class IconPlist:
             merged[key] = icons
         if not merged:
             raise SystemExit("error: target Info.plist has no CFBundleIcons — cannot register alternates")
+        merged["NSFaceIDUsageDescription"] = info.get("NSFaceIDUsageDescription") or "Use Face ID to unlock the LEM Facebook interface."
         return merged, custom
 
     def write(self, target, out_path):
@@ -1207,6 +1208,9 @@ class FacebookPlus:
         if build_trollfools and not labels:
             labels.append("rootless")
 
+        # Generate original LEM icon assets before Theos packages resources.
+        subprocess.run([sys.executable, str(self.paths.root / "scripts" / "lem_icons.py"),
+                        str(self.paths.logo_dir)], check=True)
         builder = TweakBuilder(self.paths, self.control, debug)
         builder.build(labels)
         if build_trollfools:

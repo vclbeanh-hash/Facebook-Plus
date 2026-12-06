@@ -17,6 +17,7 @@ extern void FBPInitStoryHooks(void);
 extern void FBPInitConfirmHooks(void);
 extern void FBPInitActionConfirm(void);
 extern void FBPInitChromeHooks(void);
+extern "C" void LEMInstallPrivacyLock(void);
 extern void FBPInitOLEDHooks(void);
 extern void FBPInitHDRHooks(void);
 extern void FBPInitPlusHooks(void);
@@ -51,7 +52,7 @@ static void FBPInstallHooks(void) {
     FBPInitChromeHooks();
     FBPInitOLEDHooks();
     FBPInitHDRHooks();
-    FBPInitPlusHooks();
+    // LEM: paid subscriber entitlement hooks intentionally not installed.
     FBPInitFontHooks();
     FBPInitReelsDownloader();
     FBPInitLinkHooks();
@@ -105,6 +106,7 @@ static void FBPReportDuplicateLoads(void) {
 
         FBPInstallHooks();
         _dyld_register_func_for_add_image(&FBPImageDidLoad);
+        dispatch_async(dispatch_get_main_queue(), ^{ LEMInstallPrivacyLock(); });
 
         // Outside FBPInstallHooks, which dyld repeats for every image.
         FBPMediaConversionPrewarm();

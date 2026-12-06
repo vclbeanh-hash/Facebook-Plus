@@ -92,13 +92,7 @@ static NSString *const kCell = @"fbp.appicon.row";
         // The default icon carries no name; every other entry matches a key in
         // Facebook's CFBundleAlternateIcons and a PNG shipped in the app bundle.
         NSMutableArray<NSDictionary *> *icons = [@[
-            @{ kTitle : @"Default",   kImage : @"Icon-Production60x60" },
-            @{ kName : @"AltAppIconChill",     kTitle : @"Chill",     kImage : @"AltAppIconChill@2x" },
-            @{ kName : @"AltAppIconDreamy",    kTitle : @"Dreamy",    kImage : @"AltAppIconDreamy@2x" },
-            @{ kName : @"AltAppIconFab",       kTitle : @"Fab",       kImage : @"AltAppIconFab@2x" },
-            @{ kName : @"AltAppIconFierce",    kTitle : @"Fierce",    kImage : @"AltAppIconFierce@2x" },
-            @{ kName : @"AltAppIconLovey",     kTitle : @"Lovey",     kImage : @"AltAppIconLovey@2x" },
-            @{ kName : @"AltAppIconVaporwave", kTitle : @"Vaporwave", kImage : @"AltAppIconVaporwave@2x" },
+            @{ kTitle : @"Default", kImage : @"Icon-Production60x60" },
         ] mutableCopy];
 
         // Custom logos injected by build.py (its cyan step) show up as extra
@@ -120,7 +114,7 @@ static NSString *const kCell = @"fbp.appicon.row";
 
     NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
     for (NSString *name in alternates) {
-        if (![name hasPrefix:@"fbplus_"]) continue;
+        if (![name hasPrefix:@"fbplus_lem_"]) continue;
         entries[entries.count] = @{ kName : name, kImage : name,
                                     kTitle : [self displayNameForIcon:name] };
     }
@@ -231,6 +225,7 @@ static NSString *const kCell = @"fbp.appicon.row";
     // The preview is the icon art from Facebook's own bundle, rounded like a home
     // screen icon.
     UIImage *preview = [UIImage imageNamed:entry[kImage]];
+    if (!preview && entry[kName]) preview = [UIImage imageNamed:entry[kImage] inBundle:NSBundle.fbp_resourceBundle compatibleWithTraitCollection:nil];
     cell.imageView.image = preview;
     cell.imageView.layer.cornerRadius = 9.0;
     cell.imageView.layer.cornerCurve = kCACornerCurveContinuous;

@@ -27,6 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Writes, synchronises, and posts @c FBPSettingsDidChangeNotification.
 - (void)commit;
+/// Persist local badge choices without rebuilding global app appearance.
+- (void)commitLocal;
 
 /// Restores every option to its default, keeping onboarding state, then commits.
 - (void)resetToDefaults;
