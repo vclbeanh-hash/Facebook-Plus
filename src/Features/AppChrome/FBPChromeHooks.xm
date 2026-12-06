@@ -1219,17 +1219,36 @@ static BOOL LEMBrandFallback(UIView *logo, UIWindow *window) {
     }
     return wrapper && navigation;
 }
-// Keep an already recognized wordmark attached during header collapse.
-static BOOL LEMBrandAttached(UIView *logo, UIWindow *window) {
-    if (!logo || !window || logo.window!=window || !logo.superview) return NO;
-    for (UIView *p=logo.superview;p && p!=window;p=p.superview) {
-        NSString *cn=NSStringFromClass(p.class).lowercaseString;
-        if ([cn containsString:@"navigationbar"] || [cn containsString:@"navheader"]) return YES;
+// A reused navigation bar can still contain the old feed wordmark while the
+// new tab title is being laid out. Never decorate a visible non-feed title.
+static BOOL LEMNonFeedTitle(NSString *value) {
+    NSString *label=LEMNormalizedName(value);
+    return [@[@"nhóm",@"groups",@"reels",@"thước phim",@"video",@"videos",@"thông báo",@"notifications",
+        @"menu",@"bạn bè",@"friends",@"marketplace",@"chợ",@"trang cá nhân",@"profile",
+        @"tìm kiếm",@"search",@"tin nhắn",@"messenger",@"saved",@"đã lưu"] containsObject:label];
+}
+static BOOL LEMHeaderHasOtherTitle(UIView *root, UIWindow *window) {
+    if (!root || !window) return NO;
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:root];
+    CGFloat top=window.safeAreaInsets.top, width=window.bounds.size.width;
+    for (NSUInteger i=0;i<queue.count && i<550;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.05 || v.layer.opacity<0.05 || [v.accessibilityIdentifier hasPrefix:@"lem-"]) continue;
+        CGRect r=[v convertRect:v.bounds toView:window];
+        if (CGRectGetMaxY(r)<top-5 || CGRectGetMinY(r)>top+85 ||
+            CGRectGetMaxX(r)<width*0.08 || CGRectGetMinX(r)>width*0.63) continue;
+        [queue addObjectsFromArray:v.subviews];
+        if (CGRectGetMinY(r)<top-8 || CGRectGetMaxY(r)>top+85 || CGRectGetMinX(r)<width*0.08 ||
+            CGRectGetMinX(r)>width*0.40 || r.size.height<12 || r.size.height>65 || r.size.width<35 || r.size.width>width*0.70) continue;
+        if ([v isKindOfClass:UILabel.class] && LEMNonFeedTitle(((UILabel *)v).text)) return YES;
+        if (LEMTextViewCompatible(v) && LEMNonFeedTitle(LEMReadAttributed(v).string)) return YES;
+        if ((v.accessibilityTraits & UIAccessibilityTraitHeader) && LEMNonFeedTitle(v.accessibilityLabel)) return YES;
     }
     return NO;
 }
+static BOOL gLEMBrandBlockedByTitle;
 static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
-    if (!logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
+    if (gLEMBrandBlockedByTitle || !logo || !window || logo.window != window || !logo.superview || logo.hidden) return NO;
     if (!FBPIsWordmarkView(logo) && !LEMBrandFallback(logo,window)) return NO;
     for (UIView *p=logo.superview;p && p!=window;p=p.superview) if (p.hidden || p.alpha<0.05) return NO;
     CGRect r=[logo convertRect:logo.bounds toView:window];
@@ -1303,7 +1322,7 @@ static void LEMUpdateChristmasGarland(UILabel *label) {
 }
 static void LEMStudioBrand(UIView *logo) {
     if (!FBPEnabled(@"lemStudioBranding") ||
-        !(LEMBrandGeometry(logo,logo.window) || (logo==gLEMBrandView && LEMBrandAttached(logo,logo.window)))) {
+        !LEMBrandGeometry(logo,logo.window)) {
         if (logo==gLEMBrandView) LEMRestoreWordmark();
         return;
     }
@@ -1343,10 +1362,13 @@ static void LEMRefreshWordmark(UIWindow *window) {
         UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
         LEMRestoreWordmark(); return;
     }
+    gLEMBrandBlockedByTitle=LEMHeaderHasOtherTitle(window,window);
+    if (gLEMBrandBlockedByTitle) { LEMRestoreWordmark(); return; }
     UIView *current=gLEMBrandView;
     if (LEMBrandGeometry(current,window)) { LEMStudioBrand(current); return; }
-    BOOL retained=LEMBrandAttached(current,window) && gLEMBrandLabel.superview==current.superview;
-    if (!retained) LEMRestoreWordmark();
+    // No geometry-only retention on a reused bar. Restore the original when
+    // the wordmark is no longer visibly valid, even during a tab transition.
+    LEMRestoreWordmark();
     static CFAbsoluteTime lastSearch=0;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
     if (now-lastSearch<0.35) return;
@@ -1408,7 +1430,7 @@ static BOOL LEMAccentBlue(UIColor *color, UIView *view) {
     UIColor *c=[color resolvedColorWithTraitCollection:view.traitCollection];
     CGFloat r=0,g=0,b=0,a=0;
     return [c getRed:&r green:&g blue:&b alpha:&a] && a>=0.15 &&
-        b>=0.48 && b-r>=0.20 && b-g>=0.06 && g-r>=0.02;
+        b>=0.48 && b-r>=0.20 && b-g>=0.06 && g>=r-0.025;
 }
 static UIColor *LEMAccentRead(UIView *v, NSString *key) {
     if ([key isEqualToString:@"tint"]) return v.tintColor;
@@ -1448,7 +1470,10 @@ static void LEMAccentApply(UIView *v, NSString *key, UIColor *accent) {
         }
         return;
     }
-    UIColor *desired=[accent colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
+    UIColor *paint=accent;
+    if (LEMChristmasTheme() && ([key isEqualToString:@"bg"] || [key isEqualToString:@"layerbg"]) && CGColorGetAlpha(source.CGColor)>=0.65)
+        paint=LEMThemeColor(@"#803042",0x803042);
+    UIColor *desired=[paint colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
     if (!record) {record=[NSMutableDictionary dictionary]; [gLEMSakuraPaint setObject:record forKey:v];}
     record[key]=@[source,desired];
     if (![current isEqual:desired]) LEMAccentWrite(v,key,desired);
@@ -1457,11 +1482,11 @@ static NSString *LEMActionText(UIView *v) {
     NSString *label=LEMNormalizedName(v.accessibilityLabel);
     if (!label.length && [v isKindOfClass:UIButton.class]) label=LEMNormalizedName(((UIButton *)v).currentTitle);
     if (!label.length && [v isKindOfClass:UILabel.class]) label=LEMNormalizedName(((UILabel *)v).text);
-    if (!label.length && LEMIsNativeRichText(v)) label=LEMNormalizedName(LEMReadAttributed(v).string);
+    if (!label.length && LEMTextViewCompatible(v)) label=LEMNormalizedName(LEMReadAttributed(v).string);
     return label;
 }
 static BOOL LEMChristmasProfileAction(NSString *label) {
-    return [@[@"bảng điều khiển",@"professional dashboard",@"tất cả",@"all",@"xem tất cả",@"see all",@"bộ lọc",@"filters",@"filter",@"tạo",@"create",@"chỉnh sửa trang cá nhân",@"edit profile",@"thêm bạn bè",@"add friend",@"tạo tin",@"create story",@"tham gia",@"join"] containsObject:label];
+    return [@[@"bảng điều khiển",@"professional dashboard",@"tất cả",@"all",@"xem tất cả",@"see all",@"bộ lọc",@"filters",@"filter",@"tạo",@"create",@"chỉnh sửa trang cá nhân",@"edit profile",@"thêm bạn bè",@"add friend",@"tạo tin",@"create story",@"tham gia",@"join",@"khám phá",@"discover",@"explore"] containsObject:label];
 }
 static BOOL LEMChristmasAXAction(UIView *v) {
     if (!LEMChristmasTheme() || v.bounds.size.height>80 || v.bounds.size.height<12 ||
@@ -1519,7 +1544,7 @@ static void LEMChristmasRestoreText(UIView *v) {
     [gLEMChristmasTextPaint removeObjectForKey:v];
 }
 static void LEMChristmasPaintText(UIView *v, UIColor *accent) {
-    if (!LEMIsNativeRichText(v) || !LEMChristmasProfileAction(LEMActionText(v))) return;
+    if (!LEMTextViewCompatible(v) || !LEMChristmasProfileAction(LEMActionText(v))) return;
     if (!gLEMChristmasTextPaint) gLEMChristmasTextPaint=[NSMapTable weakToStrongObjectsMapTable];
     NSAttributedString *current=LEMReadAttributed(v);
     if (!current.length) return;
@@ -1581,7 +1606,10 @@ static void LEMNoelPaintActionLayers(UIView *v, UIColor *accent, NSHashTable<CAL
             NSArray *pair=records[key];
             UIColor *source=pair.count==2 && CGColorEqualToColor(raw,((UIColor *)pair[1]).CGColor)?pair[0]:current;
             if (!LEMAccentBlue(source,v)) { [records removeObjectForKey:key]; continue; }
-            UIColor *target=[accent colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
+            UIColor *paint=accent;
+            if (([key isEqualToString:@"bg"] || [key isEqualToString:@"fill"]) && CGColorGetAlpha(source.CGColor)>=0.65 && layer.bounds.size.width>=50 && layer.bounds.size.height>=22)
+                paint=LEMThemeColor(@"#803042",0x803042);
+            UIColor *target=[paint colorWithAlphaComponent:CGColorGetAlpha(source.CGColor)];
             if (!CGColorEqualToColor(raw,target.CGColor)) LEMNoelWriteLayer(layer,key,target.CGColor);
             records[key]=@[source,target];
         }
@@ -1605,7 +1633,7 @@ static void LEMAccentScan(UIWindow *window, UIColor *accent) {
         if ([cn hasPrefix:@"FBPLEM"] || [cn hasPrefix:@"FBPSettings"]) continue;
         BOOL action=LEMAccentAction(v);
         BOOL ring=LEMAccentStoryRing(v);
-        BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] || LEMIsNativeRichText(v);
+        BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] || LEMTextViewCompatible(v);
         BOOL axAction=LEMChristmasAXAction(v);
         BOOL profileAction=LEMChristmasTheme() && (LEMChristmasProfileAction(LEMActionText(v)) || axAction);
         if ((action || axAction) && (control || profileAction || [cn containsString:@"TouchState"] || [cn containsString:@"Button"]) &&
@@ -2009,7 +2037,7 @@ static void LEMChristmasApplyDividers(NSArray<UIView *> *nodes, UIWindow *window
 // Anchor the sleigh to the actual moving navigation bar, not the UIWindow.
 static void LEMLayoutChristmasSleigh(UIView *logo) {
     UIWindow *window=logo.window;
-    if (!LEMChristmasTheme() || !(LEMBrandGeometry(logo,window) || (logo==gLEMBrandView && LEMBrandAttached(logo,window))) || window.rootViewController.presentedViewController) {
+    if (!LEMChristmasTheme() || !LEMBrandGeometry(logo,window) || window.rootViewController.presentedViewController) {
         [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return;
     }
     UIView *host=nil;
@@ -2022,7 +2050,7 @@ static void LEMLayoutChristmasSleigh(UIView *logo) {
             if (!host) host=p;
         }
     }
-    if (!host) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
+    if (!host || LEMHeaderHasOtherTitle(host,window)) { [gLEMChristmasMoon removeFromSuperview]; gLEMChristmasMoon=nil; return; }
     CGRect logoRect=[logo convertRect:logo.bounds toView:host];
     CGFloat left=CGRectGetMaxX(logoRect)+5;
     CGFloat right=CGRectGetMinX(host.bounds)+host.bounds.size.width*0.77;
@@ -2077,7 +2105,7 @@ static void LEMPremiumDecorateCaps(NSArray<UIView *> *nodes, UIWindow *window, B
         for (NSValue *value in rects) if (fabs(CGRectGetMidX(value.CGRectValue)-CGRectGetMidX(r))<15) {duplicate=YES;break;}
         if (duplicate) continue;
         [seen addObject:v]; [rects addObject:[NSValue valueWithCGRect:r]];
-        CGRect capFrame=CGRectMake(v.bounds.origin.x+v.bounds.size.width*0.13,v.bounds.origin.y+1,v.bounds.size.width*0.74,MIN(7,v.bounds.size.height*0.18));
+        CGRect capFrame=CGRectMake(v.bounds.origin.x+v.bounds.size.width*0.20,v.bounds.origin.y+MAX(2,v.bounds.size.height*0.14),v.bounds.size.width*0.60,MIN(7,v.bounds.size.height*0.18));
         CALayer *cap=[gLEMPremiumCaps objectForKey:v];
         if (!cap || cap.superlayer!=v.layer) {
             [cap removeFromSuperlayer]; cap=[CALayer layer]; cap.zPosition=15;
@@ -2406,6 +2434,11 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     // headers, so cast to reach the view-tree helpers. The hook also runs for the
     // KVO subclass (NSKVONotifying_FBNavigationBar), the live instance on device.
     FBPAttachWordmarkGesture((UIView *)self);
+    UIView *bar=(UIView *)self;
+    if (gLEMBrandView && [gLEMBrandView isDescendantOfView:bar] && LEMHeaderHasOtherTitle(bar,bar.window)) {
+        gLEMBrandBlockedByTitle=YES;
+        LEMRestoreWordmark();
+    }
 }
 
 %end
@@ -2425,7 +2458,10 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     %orig;
     FBPAttachWordmarkGesture(self);
     UIView *logo=gLEMBrandView;
-    if (logo && [logo isDescendantOfView:self]) LEMLayoutChristmasSleigh(logo);
+    if (logo && [logo isDescendantOfView:self]) {
+        if (LEMHeaderHasOtherTitle(self,self.window)) {gLEMBrandBlockedByTitle=YES; LEMRestoreWordmark();}
+        else LEMLayoutChristmasSleigh(logo);
+    }
 }
 
 %end
