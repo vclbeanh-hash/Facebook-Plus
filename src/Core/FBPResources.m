@@ -676,7 +676,15 @@ NSString *FBPLocalizedString(NSString *key) {
     if (key.length == 0) return key;
     NSString *language = [FBPPrefs.shared stringForKey:FBPKeyLanguage];
 
-    if (!language) language = [NSLocale.preferredLanguages.firstObject.lowercaseString hasPrefix:@"vi"] ? @"vi" : @"Base";
+    if (language.length == 0 || [language isEqualToString:@"system"] || [language isEqualToString:@"auto"]) {
+        language = NSLocale.preferredLanguages.firstObject ?: @"Base";
+    }
+    if ([language.lowercaseString hasPrefix:@"vi"]) language = @"vi";
+    if ([language.lowercaseString hasPrefix:@"en"]) language = @"Base";
+    if (NSBundle.fbp_resourceBundle == NSBundle.mainBundle) {
+        NSString *embedded = [language isEqualToString:@"vi"] ? FBPEmbeddedVIStrings()[key] : nil;
+        return embedded ?: FBPEmbeddedBaseStrings()[key] ?: key;
+    }
     NSString *value = FBPStringsForLanguage(language)[key];
     if (value && ![value isEqualToString:key]) return value;
     if ([language isEqualToString:@"vi"]) {
