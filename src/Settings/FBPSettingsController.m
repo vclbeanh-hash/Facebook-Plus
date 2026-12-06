@@ -186,10 +186,19 @@ static UIImage *FBPSettingsIcon(NSString *name) {
         UIImage *img = [UIImage imageNamed:name
                                   inBundle:NSBundle.fbp_resourceBundle
              compatibleWithTraitCollection:nil];
-        return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (img) return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     }
     UIImage *img = [UIImage fbp_imageNamed:name];
     if (!img) img = [UIImage fbp_symbolNamed:name size:20 weight:UIImageSymbolWeightRegular];
+    if (!img) {
+        NSDictionary *symbols = @{@"ads":@"nosign", @"magic":@"sparkles",
+            @"alert":@"exclamationmark.circle", @"incognito":@"eye.slash",
+            @"download":@"arrow.down.circle", @"setting":@"gearshape",
+            @"people":@"person.2", @"group":@"person.3", @"reels":@"play.rectangle",
+            @"github":@"chevron.left.forwardslash.chevron.right", @"logo":@"app",
+            @"facebook":@"f.square", @"telegram":@"paperplane"};
+        img = [UIImage fbp_symbolNamed:(symbols[name] ?: @"circle") size:20 weight:UIImageSymbolWeightRegular];
+    }
     return img;
 }
 
