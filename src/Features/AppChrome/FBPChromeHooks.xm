@@ -477,6 +477,8 @@ static BOOL LEMProfileMarker(NSString *value) {
 }
 static __weak UIWindow *gLEMConfirmedProfileWindow;
 static CGRect gLEMConfirmedProfileNameRect;
+// Session-only local display name, learned from the verified own-profile layout.
+static NSString *gLEMAutoProfileTarget;
 static BOOL LEMFeedHeaderVisible(UIWindow *window);
 static void LEMDetachProfileAccessory(UIView *accessory) {
     if (!accessory) return;
@@ -664,6 +666,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if ((!hasProfileMarker && !automatic) || !LEMProfileAnchorVisible(bestAnchor,root,best)) { LEMDetachProfileAccessory(accessory); return; }
     gLEMConfirmedProfileWindow=root;
     gLEMConfirmedProfileNameRect=best;
+    if (automatic && LEMNormalizedName(originalName).length) gLEMAutoProfileTarget=[LEMNormalizedName(originalName) copy];
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
     NSInteger selected = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     UIImage *customEmoji = LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage();
@@ -911,7 +914,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSInteger index = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
     UIImage *customEmoji = LEMDecorativeEmojiImage();
     NSString *symbol = LEMDecorativeSymbol(index);
-    NSString *target = FBPEnabled(@"lemProfileAutoName") ? @"" : LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
+    BOOL automatic=FBPEnabled(@"lemProfileAutoName");
+    if (!automatic) gLEMAutoProfileTarget=nil;
+    NSString *target = automatic ? (gLEMAutoProfileTarget ?: @"") : LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
     if (!FBPEnabled(@"lemProfileDecorationEnabled") || !FBPEnabled(@"lemBadgeEverywhere") ||
         (!symbol.length && !customEmoji) || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         LEMClearEverywhere(root); return;
@@ -942,6 +947,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
     NSUInteger noAnchor = 0, noSpace = 0, mixedText = 0, boundsFallback = 0;
     NSUInteger cursor=0, used=0, inlineCount=0, nativeInline=0;
     NSMutableSet<NSString *> *matchedClasses = [NSMutableSet set];
+    NSHashTable<UIView *> *activeInline=[NSHashTable weakObjectsHashTable];
     while (cursor<queue.count && cursor<2300 && used<20) {
         id element = queue[cursor++];
         if ([seen containsObject:element] || [pool containsObject:element] ||
@@ -960,7 +966,7 @@ static void LEMApplyEverywhere(UIWindow *root) {
         }
         // The native view is a real UIView even when its accessibility
         // frame is empty. This is a visibility test, not guessed text bounds.
-        if (v && LEMIsNativeRichText(v) && v.window == root &&
+        if (v && LEMTextViewCompatible(v) && v.window == root &&
             (CGRectIsNull(rect) || CGRectIsEmpty(rect)) && !CGRectIsEmpty(v.bounds)) {
             rect = [v convertRect:v.bounds toView:root];
         }
@@ -1012,10 +1018,12 @@ static void LEMApplyEverywhere(UIWindow *root) {
             NSString *text = LEMNormalizedName(attributed.string);
             BOOL candidate = [text isEqualToString:target] || LEMStatusPrefix(text,target) ||
                 objc_getAssociatedObject(v,&kLEMInlineApplied) != nil;
-            if (candidate && !CGRectIsNull(rect) && CGRectIntersectsRect(root.bounds,rect)) {
+            BOOL profileHeading=gLEMConfirmedProfileWindow==root && !CGRectIsNull(gLEMConfirmedProfileNameRect) && CGRectIntersectsRect(gLEMConfirmedProfileNameRect,rect);
+            if (candidate && !profileHeading && LEMProfileAnchorVisible(v,root,rect)) {
                 [matchedClasses addObject:cn];
                 if (LEMDecorateInline(v,target,image,color,size,gap,vertical,signature)) {
                     inlineCount++;
+                    [activeInline addObject:v];
                     if (LEMIsNativeRichText(v)) nativeInline++;
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     continue;
@@ -1064,7 +1072,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 UIView *profile=objc_getAssociatedObject(root,&kLEMProfileAccessory);
                 BOOL overlapsProfile=profile && !profile.hidden && profile.superview &&
                     CGRectIntersectsRect([profile convertRect:profile.bounds toView:root],frame);
-                if (host && host!=root && host.window==root && !overlapsProfile &&
+                BOOL profileHeading=gLEMConfirmedProfileWindow==root && !CGRectIsNull(gLEMConfirmedProfileNameRect) && CGRectIntersectsRect(gLEMConfirmedProfileNameRect,rect);
+                if (host && host!=root && ![host isKindOfClass:UIScrollView.class] && host.bounds.size.height<root.bounds.size.height*0.65 && LEMProfileAnchorVisible(anchor,root,rect) && !overlapsProfile && !profileHeading &&
                     CGRectContainsRect(host.bounds,[host convertRect:frame fromView:root])) {
                     UIImageView *badge;
                     if (used<pool.count) badge=(UIImageView *)pool[used];
@@ -1072,6 +1081,8 @@ static void LEMApplyEverywhere(UIWindow *root) {
                         badge=[[UIImageView alloc] init];
                         badge.userInteractionEnabled=NO;
                         badge.contentMode=UIViewContentModeScaleAspectFit;
+                        badge.accessibilityElementsHidden=YES;
+                        badge.accessibilityIdentifier=@"lem-inline-decoration";
                         [pool addObject:badge];
                     }
                     if (badge.superview!=host) [host addSubview:badge];
@@ -1100,6 +1111,9 @@ static void LEMApplyEverywhere(UIWindow *root) {
         }
     }
     for (NSUInteger i=used;i<pool.count;i++) [pool[i] removeFromSuperview];
+    for (UIView *old in gLEMInlineLabels.allObjects) if (![activeInline containsObject:old]) {
+        LEMRestoreInline(old); [gLEMInlineLabels removeObject:old];
+    }
     // Diagnostic logs contain class names and counts only, never account names.
     static CFAbsoluteTime lastReport=0;
     CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
@@ -1125,6 +1139,7 @@ static void LEMStartProfileDecoration(void) {
                 UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
                 LEMRefreshWordmark(activeWindow);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
+                    gLEMAutoProfileTarget=nil;
                     gLEMConfirmedProfileWindow=nil; gLEMConfirmedProfileNameRect=CGRectNull;
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     LEMDetachProfileAccessory(previous);
