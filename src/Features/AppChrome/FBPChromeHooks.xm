@@ -477,14 +477,31 @@ static BOOL LEMProfileMarker(NSString *value) {
 }
 static __weak UIWindow *gLEMConfirmedProfileWindow;
 static CGRect gLEMConfirmedProfileNameRect;
+static BOOL LEMFeedHeaderVisible(UIWindow *window);
+static void LEMDetachProfileAccessory(UIView *accessory) {
+    if (!accessory) return;
+    accessory.hidden=YES;
+    [accessory removeFromSuperview];
+}
+static BOOL LEMProfileAnchorVisible(UIView *anchor, UIWindow *root, CGRect rect) {
+    if (!anchor || anchor.window!=root || CGRectIsNull(rect) || CGRectIsEmpty(rect) ||
+        !CGRectContainsRect(root.bounds,rect)) return NO;
+    for (UIView *p=anchor;p && p!=root;p=p.superview) {
+        if (p.hidden || p.alpha<0.05 || p.layer.opacity<0.05) return NO;
+        if ((p.clipsToBounds || [p isKindOfClass:UIScrollView.class]) &&
+            !CGRectContainsRect(CGRectInset([p convertRect:p.bounds toView:root],-2,-2),rect)) return NO;
+    }
+    return YES;
+}
 static void LEMApplyProfileDecoration(UIWindow *root) {
     gLEMConfirmedProfileWindow=nil;
     gLEMConfirmedProfileNameRect=CGRectNull;
     if (!root || !NSThread.isMainThread) return;
     UIView *accessory = objc_getAssociatedObject(root, &kLEMProfileAccessory);
     if (!FBPEnabled(@"lemProfileDecorationEnabled") ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        if (accessory) accessory.hidden = YES;
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+        root.rootViewController.presentedViewController || LEMFeedHeaderVisible(root)) {
+        LEMDetachProfileAccessory(accessory);
         return;
     }
     BOOL automatic=FBPEnabled(@"lemProfileAutoName");
@@ -492,7 +509,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     NSString *originalName = automatic ? @"" : savedName;
     NSString *savedTarget=LEMNormalizedName(savedName);
     NSString *target = LEMNormalizedName(originalName);
-    if (!automatic && !target.length) { if (accessory) accessory.hidden = YES; return; }
+    if (!automatic && !target.length) { LEMDetachProfileAccessory(accessory); return; }
     NSMutableArray<NSDictionary *> *autoCandidates=[NSMutableArray array];
     NSMutableArray<NSValue *> *ownMarkers=[NSMutableArray array], *followerMarkers=[NSMutableArray array], *avatarRects=[NSMutableArray array];
     NSMutableArray *queue = [NSMutableArray arrayWithArray:root.subviews];
@@ -541,7 +558,10 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
                     if ([norm containsString:@"người theo dõi"] || [norm containsString:@"followers"] ||
                         [norm containsString:@"đang theo dõi"] || [norm containsString:@"following"])
                         [followerMarkers addObject:[NSValue valueWithCGRect:rect]];
-                    BOOL plausible=norm.length>=2 && norm.length<=80 && !LEMProfileMarker(label) &&
+                    BOOL button=[element respondsToSelector:@selector(accessibilityTraits)] && (([element accessibilityTraits]&UIAccessibilityTraitButton)!=0);
+                    // Profile names can themselves be tappable, so only exclude controls with no saved-name match.
+                    BOOL knownName=savedTarget.length && [norm isEqualToString:savedTarget];
+                    BOOL plausible=(!button || knownName || (v && ![v isKindOfClass:UIControl.class])) && norm.length>=2 && norm.length<=80 && !LEMProfileMarker(label) &&
                         ![@[@"tạo",@"create",@"tất cả",@"all",@"reels",@"ảnh",@"photos",@"sự kiện",@"events",@"bạn bè",@"friends",@"xem tất cả",@"see all",@"bộ lọc",@"filter",@"tất cả bài viết",@"all posts"] containsObject:norm] &&
                         ![norm containsString:@"bảng điều khiển"] && ![norm containsString:@"professional dashboard"] &&
                         [norm rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location==NSNotFound &&
@@ -555,10 +575,10 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
                     if (!anchor && [element respondsToSelector:@selector(accessibilityContainer)]) {
                         id owner=[element accessibilityContainer]; if ([owner isKindOfClass:UIView.class]) anchor=owner;
                     }
-                    if (plausible && anchor.window==root && autoCandidates.count<100)
+                    if (plausible && LEMProfileAnchorVisible(anchor,root,rect) && autoCandidates.count<100)
                         [autoCandidates addObject:@{@"name":label,@"rect":[NSValue valueWithCGRect:rect],@"anchor":anchor}];
                 }
-                if ([LEMNormalizedName(label) isEqualToString:target] &&
+                if (!automatic && target.length && [LEMNormalizedName(label) isEqualToString:target] &&
                     rect.size.height >= 17 && rect.size.height <= 90 &&
                     rect.size.width >= 35 && CGRectGetMidY(rect) > 100 &&
                     CGRectGetMidY(rect) < CGRectGetHeight(root.bounds)*0.72) {
@@ -570,7 +590,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
                         id container = [element accessibilityContainer];
                         if ([container isKindOfClass:UIView.class]) anchor = container;
                     }
-                    if (anchor && anchor.window == root && candidate > score) {
+                    if (LEMProfileAnchorVisible(anchor,root,rect) && candidate > score) {
                         score = candidate;
                         best = rect;
                         bestAnchor = anchor;
@@ -641,7 +661,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
             if (delta > 0 && delta < 250) { hasProfileMarker = YES; break; }
         }
     }
-    if ((!hasProfileMarker && !automatic) || !bestAnchor) { if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; } return; }
+    if ((!hasProfileMarker && !automatic) || !LEMProfileAnchorVisible(bestAnchor,root,best)) { LEMDetachProfileAccessory(accessory); return; }
     gLEMConfirmedProfileWindow=root;
     gLEMConfirmedProfileNameRect=best;
     CGFloat size = MAX(12.0, MIN(30.0, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
@@ -663,7 +683,7 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     }
     CGRect frame = CGRectMake(right+gap, CGRectGetMidY(best)-(size+4.0)/2.0+vertical, width, size+4.0);
     if (!CGRectContainsRect(root.bounds, frame)) {
-        if (accessory) accessory.hidden = YES;
+        LEMDetachProfileAccessory(accessory);
         return;
     }
     // Keep the icon in the scrolling content tree. An overlay on UIWindow
@@ -687,6 +707,8 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
         host = host.superview;
     }
     if (!host || host == root || host.window != root ||
+        (automatic && host == scroll) ||
+        (automatic && host.bounds.size.height>root.bounds.size.height*0.65) ||
         (scroll && host != scroll && ![host isDescendantOfView:scroll])) {
         if (accessory) { accessory.hidden = YES; [accessory removeFromSuperview]; }
         return;
@@ -695,8 +717,9 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     if (!accessory) {
         accessory = [[UIView alloc] initWithFrame:localFrame];
         accessory.userInteractionEnabled = NO;
-        accessory.isAccessibilityElement = YES;
-        accessory.accessibilityLabel = @"Biểu tượng trang trí LEM, không xác minh";
+        accessory.isAccessibilityElement = NO;
+        accessory.accessibilityElementsHidden = YES;
+        accessory.accessibilityIdentifier = @"lem-profile-decoration";
         UIImageView *image = [[UIImageView alloc] init];
         image.tag = 1;
         image.contentMode = UIViewContentModeScaleAspectFit;
@@ -731,7 +754,10 @@ static void LEMApplyProfileDecoration(UIWindow *root) {
     caption.text = @"Demo";
     caption.frame = CGRectMake(size+3,0,36,size+4);
     caption.hidden = !labeled;
-    if (accessory.superview != host) [host addSubview:accessory];
+    accessory.isAccessibilityElement=NO;
+    accessory.accessibilityElementsHidden=YES;
+    accessory.accessibilityIdentifier=@"lem-profile-decoration";
+    if (accessory.superview != host) { [accessory removeFromSuperview]; [host addSubview:accessory]; }
     if (!CGRectEqualToRect(accessory.frame, localFrame)) accessory.frame = localFrame;
     accessory.hidden = NO;
     [host bringSubviewToFront:accessory];
@@ -1101,7 +1127,7 @@ static void LEMStartProfileDecoration(void) {
                 if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
                     gLEMConfirmedProfileWindow=nil; gLEMConfirmedProfileNameRect=CGRectNull;
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
-                    if (previous) previous.hidden = YES;
+                    LEMDetachProfileAccessory(previous);
                     LEMClearEverywhere(lastWindow);
                     LEMRefreshSakuraEffects(activeWindow);
                     return;
@@ -1109,7 +1135,7 @@ static void LEMStartProfileDecoration(void) {
                 UIWindow *window = [FBPToastWindow appKeyWindow];
                 if (lastWindow && window != lastWindow) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
-                    if (previous) previous.hidden = YES;
+                    LEMDetachProfileAccessory(previous);
                     LEMClearEverywhere(lastWindow);
                 }
                 lastWindow = window;
@@ -1370,6 +1396,9 @@ static BOOL LEMBrandGeometry(UIView *logo, UIWindow *window) {
         CGRectGetMinY(r)>=window.safeAreaInsets.top-8 &&
         CGRectGetMaxY(r)<=window.safeAreaInsets.top+100 && CGRectGetMinX(r)>=0 &&
         CGRectGetMinX(r)<CGRectGetWidth(window.bounds)*0.40;
+}
+static BOOL LEMFeedHeaderVisible(UIWindow *window) {
+    return window && LEMBrandGeometry(gLEMBrandView,window);
 }
 static UIView *gLEMChristmasMoon;
 static void LEMLayoutChristmasSleigh(UIView *logo);
