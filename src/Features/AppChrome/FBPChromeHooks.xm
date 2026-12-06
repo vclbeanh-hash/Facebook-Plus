@@ -341,23 +341,36 @@ static void LEMClearProfileMarker(void) {
 }
 
 // Read only the visible rich-text view classes observed in the device log.
-static NSAttributedString *LEMVisibleRichText(id element) {
-    if (![element isKindOfClass:UIView.class]) return nil;
-    Class cls = [element class];
-    BOOL rich = NO;
-    for (Class c = cls; c; c = class_getSuperclass(c)) {
-        NSString *n = NSStringFromClass(c);
-        if ([n isEqualToString:@"FBRichTextView"] || [n isEqualToString:@"FBRichTextKitView"]) { rich = YES; break; }
-    }
-    if (!rich) return nil;
+static NSAttributedString *LEMReadAttributedString(id object) {
+    if (!object) return nil;
     SEL sel = NSSelectorFromString(@"attributedString");
-    Method method = class_getInstanceMethod(cls, sel);
+    Method method = class_getInstanceMethod([object class], sel);
     if (!method || method_getNumberOfArguments(method) != 2) return nil;
     char type[16] = {0};
     method_getReturnType(method, type, sizeof(type));
     if (type[0] != '@') return nil;
-    id value = ((id (*)(id, SEL))[element methodForSelector:sel])(element, sel);
+    id value = ((id (*)(id, SEL))[object methodForSelector:sel])(object, sel);
     return [value isKindOfClass:NSAttributedString.class] ? value : nil;
+}
+
+static NSAttributedString *LEMVisibleRichText(id element) {
+    if (![element isKindOfClass:UIView.class]) return nil;
+    UIView *view = (UIView *)element;
+    for (Class c = view.class; c; c = class_getSuperclass(c)) {
+        NSString *name = NSStringFromClass(c);
+        if ([name isEqualToString:@"FBRichTextView"] || [name isEqualToString:@"FBRichTextKitView"]) {
+            NSAttributedString *value = LEMReadAttributedString(view);
+            if (value.length) return value;
+            break;
+        }
+    }
+    // The device log exposes FBRichTextLayer separately from its view.
+    // Inspect only layers belonging to visible views; never modify text.
+    for (Class c = view.layer.class; c; c = class_getSuperclass(c)) {
+        if ([NSStringFromClass(c) isEqualToString:@"FBRichTextLayer"])
+            return LEMReadAttributedString(view.layer);
+    }
+    return nil;
 }
 static NSString *LEMNormalizedProfileText(NSString *value) {
     if (![value isKindOfClass:NSString.class]) return @"";
@@ -399,6 +412,10 @@ static CGRect LEMProfileRect(id element, UIWindow *window) {
         CGRect f = [element accessibilityFrame];
         if (!CGRectIsEmpty(f) && !CGRectIsInfinite(f))
             return [window convertRect:f fromCoordinateSpace:window.screen.coordinateSpace];
+    }
+    if ([element isKindOfClass:UIView.class]) {
+        UIView *v = (UIView *)element;
+        return [v convertRect:v.bounds toView:window];
     }
     return CGRectNull;
 }
@@ -452,6 +469,8 @@ static void LEMRefreshProfileMarker(void) {
     NSMutableArray<NSValue *> *following = [NSMutableArray array];
     NSMutableArray<NSValue *> *creator = [NSMutableArray array];
     NSMutableArray<NSDictionary *> *headings = [NSMutableArray array];
+    NSMutableArray<NSString *> *geometryCandidates = [NSMutableArray array];
+    BOOL diagnostics = [NSUserDefaults.standardUserDefaults boolForKey:@"LEMProfileDiagnosticsEnabled"];
     NSUInteger richCount = 0;
     CGFloat midX = CGRectGetMidX(window.bounds);
     CGFloat height = CGRectGetHeight(window.bounds);
@@ -469,6 +488,9 @@ static void LEMRefreshProfileMarker(void) {
         NSString *axNormalized = LEMNormalizedProfileText(ax);
         NSString *semantic = [NSString stringWithFormat:@"%@ %@", lower, axNormalized];
         CGRect f = LEMProfileRect(el, window);
+        if (diagnostics && view && label.length && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f) && CGRectGetMidY(f)>100 && CGRectGetMidY(f)<height*0.65 && geometryCandidates.count<40) {
+            [geometryCandidates addObject:[NSString stringWithFormat:@"%@ x=%.0f y=%.0f w=%.0f h=%.0f len=%lu",NSStringFromClass(view.class),CGRectGetMidX(f),CGRectGetMidY(f),f.size.width,f.size.height,(unsigned long)label.length]];
+        }
         if ((label.length || axNormalized.length) && !CGRectIsNull(f) && CGRectIntersectsRect(window.bounds, f)) {
             BOOL follower = [semantic containsString:@"nguoi theo doi"] || [semantic containsString:@"follower"];
             BOOL follows = [semantic containsString:@"dang theo doi"] || [semantic containsString:@"following"];
@@ -480,7 +502,7 @@ static void LEMRefreshProfileMarker(void) {
             if (follows) [following addObject:[NSValue valueWithCGRect:f]];
             if (follower) [followers addObject:[NSValue valueWithCGRect:f]];
             if (dashboard) [dashboards addObject:[NSValue valueWithCGRect:f]];
-            if (!follower && !follows && !dashboard && !creatorLabel && label.length <= 64 && ![label containsString:@"\n"] &&
+            if (!follower && !follows && !dashboard && !creatorLabel && label.length > 0 && label.length <= 64 && ![label containsString:@"\n"] &&
                 f.size.height >= 17 && f.size.height <= 66 && f.size.width >= 36 &&
                 CGRectGetMidY(f) > 100 && CGRectGetMidY(f) < height * 0.65 &&
                 fabs(CGRectGetMidX(f) - midX) < 36) {
@@ -569,7 +591,30 @@ static void LEMRefreshProfileMarker(void) {
             if (same) best = first;
         }
     }
-    if (!best && [[NSUserDefaults standardUserDefaults] boolForKey:@"LEMProfileDiagnosticsEnabled"] && (dashboards.count || creator.count || followers.count)) {
+    // Use a distinct local LEM label only for a uniquely identified heading,
+    // with a visible self-profile dashboard and a large actual text font.
+    if (!best && dashboards.count) {
+        NSMutableArray<NSDictionary *> *matches = [NSMutableArray array];
+        for (NSDictionary *h in headings) {
+            id font = h[@"font"];
+            if (![font isKindOfClass:UIFont.class] || [(UIFont *)font pointSize] < 21) continue;
+            CGRect f = [h[@"rect"] CGRectValue];
+            for (NSValue *dv in dashboards) {
+                CGFloat delta = CGRectGetMidY(dv.CGRectValue)-CGRectGetMidY(f);
+                if (delta >= 70 && delta <= 145) { [matches addObject:h]; break; }
+            }
+        }
+        NSDictionary *first = matches.firstObject;
+        BOOL unique = first != nil;
+        for (NSDictionary *h in matches) {
+            if (![h[@"text"] isEqualToString:first[@"text"]] ||
+                fabs(CGRectGetMidY([h[@"rect"] CGRectValue])-CGRectGetMidY([first[@"rect"] CGRectValue]))>3) {
+                unique=NO; break;
+            }
+        }
+        if (unique) best=first;
+    }
+    if (!best && diagnostics && (dashboards.count || creator.count || followers.count)) {
         NSMutableArray *geometry = [NSMutableArray array];
         for (NSDictionary *h in headings) {
             CGRect f = [h[@"rect"] CGRectValue];
@@ -579,7 +624,13 @@ static void LEMRefreshProfileMarker(void) {
         }
         for (NSValue *v in dashboards) [geometry addObject:[NSString stringWithFormat:@"dashboard y=%.0f",CGRectGetMidY(v.CGRectValue)]];
         for (NSValue *v in followers) [geometry addObject:[NSString stringWithFormat:@"followers y=%.0f",CGRectGetMidY(v.CGRectValue)]];
-        LEMProfileState([NSString stringWithFormat:@"geometry %@", [geometry componentsJoinedByString:@"; "]]);
+        [geometry addObjectsFromArray:geometryCandidates];
+        static NSString *lastGeometry;
+        NSString *snapshot = [geometry componentsJoinedByString:@"; "];
+        if (![lastGeometry isEqualToString:snapshot]) {
+            lastGeometry = [snapshot copy];
+            FBPLog(@"[LEM profile] geometry %@",snapshot);
+        }
     }
     if (!best) {
         LEMProfileState([NSString stringWithFormat:@"scan nodes=%lu rich=%lu headings=%lu followers=%lu following=%lu dashboard=%lu creator=%lu: no safe heading",
@@ -628,7 +679,7 @@ static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            FBPLog(@"[LEM profile] diagnostic 1.1.6 started");
+            FBPLog(@"[LEM profile] diagnostic 1.1.7 started");
             NSTimer *timer = [NSTimer timerWithTimeInterval:1.5 repeats:YES block:^(__unused NSTimer *t) {
                 LEMRefreshProfileMarker();
             }];
