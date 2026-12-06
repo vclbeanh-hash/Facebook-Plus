@@ -136,22 +136,22 @@ static void LEMBadgeProbe(void) {
 
 static UIViewController *LEMBadgePreviewController(void) {
     UIViewController *vc = [UIViewController new];
-    vc.title = @"LEM Badge";
+    vc.title = @"LEM Badge · Mô phỏng";
     vc.view.backgroundColor = UIColor.systemBackgroundColor;
     UILabel *name = [UILabel new];
     name.text = @"Tên tài khoản";
-    name.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    name.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
     name.textColor = UIColor.labelColor;
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
     UIImage *symbol = [UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:cfg];
     UIImageView *badge = [[UIImageView alloc] initWithImage:symbol];
-    badge.tintColor = [UIColor colorWithRed:0.03 green:0.47 blue:0.95 alpha:1];
+    badge.tintColor = [UIColor colorWithRed:8.0/255.0 green:102.0/255.0 blue:252.0/255.0 alpha:1];
     badge.contentMode = UIViewContentModeScaleAspectFit;
     badge.accessibilityLabel = @"Biểu tượng trang trí, không phải xác minh";
     UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[name, badge]];
     row.axis = UILayoutConstraintAxisHorizontal;
     row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 4;
+    row.spacing = 5;
     UILabel *note = [UILabel new];
     note.text = @"Bản xem trước cục bộ. Không thay đổi trạng thái xác minh Meta. Chưa gắn vào bài viết hoặc bình luận. Đã ghi metadata giao diện vào Logs.";
     note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
@@ -167,8 +167,8 @@ static UIViewController *LEMBadgePreviewController(void) {
         [stack.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:28],
         [stack.leadingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:vc.view.layoutMarginsGuide.trailingAnchor],
-        [badge.widthAnchor constraintEqualToConstant:17],
-        [badge.heightAnchor constraintEqualToConstant:17]
+        [badge.widthAnchor constraintEqualToConstant:16],
+        [badge.heightAnchor constraintEqualToConstant:16]
     ]];
     return vc;
 }
