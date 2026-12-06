@@ -853,16 +853,24 @@ static void LEMClearEverywhere(UIWindow *root) {
 static void LEMApplyEverywhere(UIWindow *root) {
     if (!root || !NSThread.isMainThread) return;
     NSInteger index = MAX(0,MIN(12,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
-    UIImage *customEmoji = LEMDecorativeEmojiImage();
+    UIImage *customEmoji = LEMStudioRotatingEmoji() ?: LEMDecorativeEmojiImage();
     NSString *symbol = LEMDecorativeSymbol(index);
     BOOL automatic=FBPEnabled(@"lemProfileAutoName");
     if (!automatic) gLEMAutoProfileTarget=nil;
     NSString *target = automatic ? (gLEMAutoProfileTarget ?: @"") : LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemProfileDecorationName"]);
     BOOL everywhere=FBPEnabled(@"lemBadgeEverywhere");
-    if (!FBPEnabled(@"lemProfileDecorationEnabled") ||
-        (!symbol.length && !customEmoji) || !target.length || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+    BOOL enabled=FBPEnabled(@"lemProfileDecorationEnabled");
+    BOOL active=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    // Report early exits too; older logs only reported completed scans.
+    static NSString *lastGate=nil;
+    NSString *gate=[NSString stringWithFormat:@"enabled=%d everywhere=%d auto=%d learned=%d targetLength=%lu index=%ld emoji=%d symbol=%d active=%d",
+        enabled,everywhere,automatic,gLEMAutoProfileTarget.length>0,(unsigned long)target.length,(long)index,customEmoji!=nil,symbol.length>0,active];
+    if (![lastGate isEqualToString:gate]) { lastGate=[gate copy]; FBPTraceLine(@"[LEM BadgeGate] %@",gate); }
+    if (!enabled || !target.length || !active) {
         LEMClearEverywhere(root); return;
     }
+    // Verification-like presets remain profile-only, never substitute a checkmark on posts.
+    if (!symbol.length && !customEmoji) { LEMClearEverywhere(root); return; }
     if (!gLEMInlineLabels) gLEMInlineLabels = [NSHashTable weakObjectsHashTable];
     NSArray<NSNumber *> *defaults = @[@0x168AFF,@0xE9B949,@0xA8B5C7,@0xEBC46C,@0x66D9FF,@0x36C98B,
         @0xF8CC53,@0xFF7043,@0xFF548B,@0xBF99FF,@0xC1CCFF,@0xF5DE60,@0xF7B6D2];
@@ -1009,10 +1017,11 @@ static void LEMApplyEverywhere(UIWindow *root) {
                 if (mixedOwner) mixedText++;
                 // Find the closest ancestor with room for the badge, without
                 // escaping its scroll cell or attaching to the whole screen.
-                for (NSUInteger depth=0; host && depth<3; depth++) {
+                for (NSUInteger depth=0; host && depth<8; depth++) {
                     CGRect local = [host convertRect:frame fromView:root];
                     if (CGRectContainsRect(host.bounds,local)) break;
-                    if ([host isKindOfClass:UIScrollView.class] || host==root) { host=nil;break; }
+                    if ([host isKindOfClass:UIScrollView.class] || host==root ||
+                        [host isKindOfClass:UICollectionViewCell.class] || [host isKindOfClass:UITableViewCell.class]) { host=nil;break; }
                     host=host.superview;
                 }
                 UIView *profile=objc_getAssociatedObject(root,&kLEMProfileAccessory);
@@ -1053,10 +1062,14 @@ static void LEMApplyEverywhere(UIWindow *root) {
                     badge.layer.shadowOpacity=FBPEnabled(@"lemBadgePreviewGlow")?0.5:0;
                     badge.layer.shadowRadius=4;badge.layer.shadowOffset=CGSizeZero;
                     badge.hidden=NO;
+                    [host bringSubviewToFront:badge];
                     LEMStudioAnimate(badge);
                     [rects addObject:[NSValue valueWithCGRect:rect]];
                     used++;
-                } else { noSpace++; }
+                } else {
+                    noSpace++;
+                    if (details.count<24) [details addObject:[NSString stringWithFormat:@"blocked/%@/host=%@/mixed=%d/collision=%d/header=%d",cn,host?NSStringFromClass(host.class):@"none",mixedOwner,overlapsText,compactHeader]];
+                }
             }
         }
         if (v) {
