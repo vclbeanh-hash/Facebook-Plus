@@ -900,7 +900,13 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
         @{ kRowTitle : FBPL(@"cat.appearance.title"), kRowDesc : FBPL(@"cat.appearance.summary"),
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
-                FBPActionRow(kActionStudio, @"Chủ đề & giao diện", @"Theme • Hiệu ứng • Logo • Emoji • Kính", @"paintpalette", NO),
+                FBPSwitchRow(@"lemGlassEnabled", @"Liquid Glass", @"Kính trên các bề mặt tương thích", @"square.on.square"),
+                FBPSwitchRow(@"lemPureGlass", @"Pure Glass", @"Vật liệu kính trong suốt", @"drop"),
+                @{ kRowType : kTypeSlider, kRowKey : @"lemGlassTransparency", kRowTitle : @"Độ trong suốt", kRowIcon : @"slider.horizontal.3" },
+                FBPSwitchRow(@"lemGlassHeader", @"Kính thanh tiêu đề", nil, @"rectangle.topthird.inset.filled"),
+                FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
+                FBPSwitchRow(@"lemGlassElastic", @"Đàn hồi", nil, @"waveform.path"),
+                FBPSwitchRow(@"lemGlassAutoCompact", @"Thu gọn kính theo cuộn", nil, @"arrow.down.right.and.arrow.up.left"),
             ]),
             FBPSection(nil, @[
                 FBPSwitchRow(FBPKeyDisableHDR, FBPL(@"row.disablehdr.title"), FBPL(@"row.disablehdr.desc"), @"sun.max"),
@@ -923,6 +929,14 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             FBPSection(nil, @[
                 FBPInfoRow(@"Premium Demo", @"Mô phỏng", @"crown.fill", nil),
                 FBPInfoRow(@"Quyền lợi thực tế", @"Không kích hoạt", @"lock.fill", nil),
+            ]),
+        ]},
+        @{ kRowTitle : @"Hiệu năng & an toàn", kRowDesc : @"Nhiệt độ • Pin • Khôi phục giao diện",
+           kRowIcon : @"gauge", kRowCategory : @[
+            FBPSection(@"Chế độ an toàn chỉ tắt các hiệu ứng đồ họa LEM, không vô hiệu hóa toàn bộ tweak. Mở lại Facebook nếu giao diện chưa phục hồi.", @[
+                FBPSwitchRow(@"lemGraphicsSafeMode", @"Chế độ an toàn đồ họa", @"Tạm tắt kính và trang trí", @"shield"),
+                FBPSwitchRow(@"lemThermalGuard", @"Bảo vệ nhiệt", @"Tắt kính khi iOS báo nhiệt độ nghiêm trọng", @"thermometer"),
+                FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm pin", @"Giảm hiệu ứng khi bật chế độ nguồn điện thấp", @"battery.75"),
             ]),
         ]},
         @{ kRowTitle : @"Phân tích tài khoản", kRowDesc : @"Bạn bè • Follower • Lịch sử cục bộ",
@@ -2358,7 +2372,7 @@ static NSString *LEMAnalyzerDate(NSNumber *time) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"LEM Facebook Plus";
+    self.title = @"LEM Pure Edition";
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]
                                          style:UIBarButtonItemStylePlain
