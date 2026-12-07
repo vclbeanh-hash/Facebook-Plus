@@ -150,6 +150,8 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemStudioSequence": @"🐰 🌸 🦋 💖",
         @"lemOpticalBadgeColor": @0,
         @"lemOpticalBadgeSize": @16,
+        @"lemOpticalDecorationEnabled": @NO,
+        @"lemOpticalDecorationName": @"",
         @"lemBadgePreviewIndex": @0,
         @"lemBadgePreviewPalette": @0,
         @"lemBadgePreviewSize" : @19,
