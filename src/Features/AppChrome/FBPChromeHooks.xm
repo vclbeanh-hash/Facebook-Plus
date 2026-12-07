@@ -113,9 +113,10 @@ static void LEMUpdateTabGlassCompact(UIViewController *owner, double fraction) {
     if (!root) return;
     for (UIVisualEffectView *glass in LEMTrackedTabGlass().allObjects) {
         if (!glass.superview || ![glass isDescendantOfView:root]) continue;
+        BOOL wasCompact = [objc_getAssociatedObject(glass, &kLEMGlassCompact) boolValue];
         BOOL compact = LEMGlassEnabled() && FBPEnabled(@"lemGlassAutoCompact") &&
-            !UIAccessibilityIsReduceMotionEnabled() && fraction >= 0.35;
-        if ([objc_getAssociatedObject(glass, &kLEMGlassCompact) boolValue] == compact) continue;
+            !UIAccessibilityIsReduceMotionEnabled() && fraction >= (wasCompact ? 0.20 : 0.45);
+        if (wasCompact == compact) continue;
         objc_setAssociatedObject(glass, &kLEMGlassCompact, @(compact), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         CGAffineTransform target = compact ? CGAffineTransformMakeScale(0.96, 0.96) : CGAffineTransformIdentity;
         // The effect view's layout remains owned by Facebook; animate its layer
