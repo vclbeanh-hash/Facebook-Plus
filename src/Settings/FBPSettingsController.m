@@ -1884,7 +1884,7 @@ static NSArray<NSDictionary *> *LEMAnalyzerRead(void) {
     NSString *raw = [FBPPrefs.shared stringForKey:kLEMAnalyzerKey];
     NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
     if (!data.length) return @[];
-    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![object isKindOfClass:NSArray.class]) return @[];
     NSMutableArray<NSDictionary *> *valid = [NSMutableArray array];
     for (id entry in (NSArray *)object) {
@@ -1905,7 +1905,7 @@ static NSArray<NSDictionary *> *LEMAnalyzerRead(void) {
 }
 
 static BOOL LEMAnalyzerWrite(NSArray<NSDictionary *> *entries) {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:entries options:0 error:nil];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
     if (!data) return NO;
     NSString *raw = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (!raw) return NO;
@@ -2081,8 +2081,11 @@ static NSString *LEMAnalyzerDate(NSNumber *time) {
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder=@"Số người theo dõi"; f.keyboardType=UIKeyboardTypeNumberPad; }];
     [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
-        NSNumber *friends=LEMAnalyzerCount(alert.textFields[0].text), *followers=LEMAnalyzerCount(alert.textFields[1].text);
+        NSArray<UITextField *> *fields = weakAlert.textFields;
+        if (fields.count != 2) return;
+        NSNumber *friends=LEMAnalyzerCount(fields[0].text), *followers=LEMAnalyzerCount(fields[1].text);
         if (!friends || !followers) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf message:@"Vui lòng nhập hai số nguyên hợp lệ."]; });
             return;
