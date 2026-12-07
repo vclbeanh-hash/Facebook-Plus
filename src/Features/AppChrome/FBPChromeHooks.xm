@@ -1061,6 +1061,88 @@ static void LEMApplyEverywhere(UIWindow *root) {
 
 static void LEMRefreshWordmark(UIWindow *window);
 static void LEMRefreshSakuraEffects(UIWindow *window);
+// Optical name decoration: distinct diamond, never a verification check.
+// Only paint beside exact, single-line display labels in known content areas.
+// Do not write attributed strings, alter layout, or touch the network.
+static char kLEMOpticalNamePool;
+static void LEMClearOpticalNames(UIWindow *window) {
+    for (UIView *v in (NSArray *)objc_getAssociatedObject(window,&kLEMOpticalNamePool)) [v removeFromSuperview];
+    if (window) objc_setAssociatedObject(window,&kLEMOpticalNamePool,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void LEMRefreshOpticalNames(UIWindow *window) {
+    if (!window || !NSThread.isMainThread) return;
+    NSString *target = LEMNormalizedName([FBPPrefs.shared stringForKey:@"lemOpticalDecorationName"]);
+    if (!FBPEnabled(@"lemOpticalDecorationEnabled") || !target.length ||
+        FBPEnabled(@"lemGraphicsSafeMode") || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+        (FBPEnabled(@"lemThermalGuard") && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious)) {
+        LEMClearOpticalNames(window); return;
+    }
+    NSMutableArray<UIImageView *> *pool = objc_getAssociatedObject(window,&kLEMOpticalNamePool);
+    if (!pool) {
+        pool = [NSMutableArray array];
+        objc_setAssociatedObject(window,&kLEMOpticalNamePool,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *badge in pool) badge.hidden = YES;
+    NSArray<NSNumber *> *colors = @[@0x1898F2,@0xD5A83E,@0x98A6B8];
+    NSInteger idx = MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemOpticalBadgeColor"]));
+    unsigned rgb = colors[idx].unsignedIntValue;
+    UIColor *color = [UIColor colorWithRed:((rgb>>16)&255)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+    UIImage *image = [UIImage systemImageNamed:@"diamond.fill"];
+    CGFloat size = MAX(12,MIN(20,[FBPPrefs.shared doubleForKey:@"lemOpticalBadgeSize"]));
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:window.subviews];
+    NSUInteger used=0;
+    for (NSUInteger i=0;i<queue.count && i<1600 && used<16;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.1 || [pool containsObject:v]) continue;
+        NSString *ownerClass=NSStringFromClass(v.nextResponder.class);
+        if ([ownerClass hasPrefix:@"FBPLEM"] || [ownerClass hasPrefix:@"FBPSettings"]) continue;
+        [queue addObjectsFromArray:v.subviews];
+        if (![v isKindOfClass:UILabel.class]) continue;
+        UILabel *label=(UILabel *)v;
+        if (label.numberOfLines!=1 || ![LEMNormalizedName(label.text) isEqualToString:target] || label.window!=window) continue;
+        UIView *host=label.superview;
+        if (!host || host==window || [host isKindOfClass:UIStackView.class] || [host isKindOfClass:UIScrollView.class]) continue;
+        BOOL context=NO;
+        BOOL excluded=NO;
+        for (UIView *ancestor=host;ancestor && ancestor!=window;ancestor=ancestor.superview) {
+            NSString *cn=NSStringFromClass(ancestor.class).lowercaseString;
+            NSString *rn=NSStringFromClass(ancestor.nextResponder.class).lowercaseString;
+            if ([cn containsString:@"settings"] || [rn hasPrefix:@"fbplem"] || [rn hasPrefix:@"fbpsettings"] ||
+                [cn containsString:@"composer"] || [cn containsString:@"search"]) { excluded=YES; break; }
+            if ([cn containsString:@"comment"] || [cn containsString:@"feed"] || [cn containsString:@"profile"] ||
+                [cn containsString:@"author"] || [rn containsString:@"comment"] || [rn containsString:@"profile"] ||
+                [rn containsString:@"feed"]) context=YES;
+        }
+        if (!context || excluded) continue;
+        CGRect textRect=[label textRectForBounds:label.bounds limitedToNumberOfLines:1];
+        if (CGRectIsEmpty(textRect) || textRect.size.height<10 || textRect.size.height>60) continue;
+        CGFloat measured=[label.text sizeWithAttributes:@{NSFontAttributeName:label.font ?: [UIFont systemFontOfSize:14]}].width;
+        if (measured>textRect.size.width+1) continue;
+        CGRect nameRect=[label convertRect:textRect toView:host];
+        CGRect frame=CGRectMake(CGRectGetMaxX(nameRect)+4,CGRectGetMidY(nameRect)-size/2,size,size);
+        if (!CGRectContainsRect(host.bounds,frame) || !CGRectContainsRect(window.bounds,[host convertRect:frame toView:window])) continue;
+        BOOL occupied=NO;
+        for (UIView *sibling in host.subviews) {
+            if (sibling==label || [pool containsObject:sibling] || sibling.hidden || sibling.alpha<0.1) continue;
+            if (CGRectIntersectsRect(frame,sibling.frame)) { occupied=YES; break; }
+        }
+        if (occupied) continue;
+        UIImageView *badge;
+        if (used<pool.count) badge=pool[used];
+        else {
+            badge=[[UIImageView alloc] init];
+            badge.userInteractionEnabled=NO;
+            badge.contentMode=UIViewContentModeScaleAspectFit;
+            badge.isAccessibilityElement=YES;
+            badge.accessibilityLabel=@"Kim cương trang trí cục bộ";
+            [pool addObject:badge];
+        }
+        if (badge.superview!=host) [host addSubview:badge];
+        badge.image=image; badge.tintColor=color; badge.frame=frame; badge.hidden=NO;
+        used++;
+    }
+    for (NSUInteger i=used;i<pool.count;i++) [pool[i] removeFromSuperview];
+}
 static void LEMStartProfileDecoration(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -1070,6 +1152,10 @@ static void LEMStartProfileDecoration(void) {
                 UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
                 if (FBPEnabled(@"lemStudioBranding")) LEMRefreshWordmark(activeWindow);
                 if (FBPEnabled(@"lemStudioSakura")) LEMRefreshSakuraEffects(activeWindow);
+                static __weak UIWindow *lastOpticalWindow=nil;
+                if (lastOpticalWindow && lastOpticalWindow!=activeWindow) LEMClearOpticalNames(lastOpticalWindow);
+                lastOpticalWindow=activeWindow;
+                LEMRefreshOpticalNames(activeWindow);
                 if (!FBPEnabled(@"lemProfileDecorationEnabled") || FBPEnabled(@"lemGraphicsSafeMode")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
