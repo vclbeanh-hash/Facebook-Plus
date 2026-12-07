@@ -902,6 +902,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             FBPSection(nil, @[
                 FBPSwitchRow(@"lemGlassEnabled", @"Liquid Glass", @"Kính trên các bề mặt tương thích", @"square.on.square"),
                 FBPSwitchRow(@"lemPureGlass", @"Pure Glass", @"Vật liệu kính trong suốt", @"drop"),
+                FBPSwitchRow(@"lemOpticalHighlights", @"Phản sáng quang học", @"Viền sáng nhẹ, nháy khi thanh tab thu gọn hoặc mở lại", @"sparkle"),
                 @{ kRowType : kTypeSlider, kRowKey : @"lemGlassTransparency", kRowTitle : @"Độ trong suốt", kRowIcon : @"slider.horizontal.3" },
                 FBPSwitchRow(@"lemGlassHeader", @"Kính thanh tiêu đề", nil, @"rectangle.topthird.inset.filled"),
                 FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
