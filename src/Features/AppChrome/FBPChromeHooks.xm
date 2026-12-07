@@ -71,7 +71,8 @@ static char kLEMGlassView;
 static char kLEMGlassTint;
 static char kLEMOriginalBackground;
 static BOOL LEMGlassEnabled(void) {
-    return FBPEnabled(@"lemGlassEnabled") &&
+    return FBPEnabled(@"lemGlassEnabled") && !FBPEnabled(@"lemGraphicsSafeMode") &&
+        !(FBPEnabled(@"lemThermalGuard") && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) &&
         !UIAccessibilityIsReduceTransparencyEnabled() &&
         !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled);
 }
@@ -1008,9 +1009,9 @@ static void LEMStartProfileDecoration(void) {
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer *tick) {
                 static __weak UIWindow *lastWindow = nil;
                 UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
-                LEMRefreshWordmark(activeWindow);
-                LEMRefreshSakuraEffects(activeWindow);
-                if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
+                if (FBPEnabled(@"lemStudioBranding")) LEMRefreshWordmark(activeWindow);
+                if (FBPEnabled(@"lemStudioSakura")) LEMRefreshSakuraEffects(activeWindow);
+                if (!FBPEnabled(@"lemProfileDecorationEnabled") || FBPEnabled(@"lemGraphicsSafeMode")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
                     LEMClearEverywhere(lastWindow);
@@ -1707,6 +1708,9 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     // headers, so cast to reach the view-tree helpers. The hook also runs for the
     // KVO subclass (NSKVONotifying_FBNavigationBar), the live instance on device.
     FBPAttachWordmarkGesture((UIView *)self);
+    UIView *surface = (UIView *)self;
+    if (surface.bounds.size.height >= 20 && surface.bounds.size.height <= 160)
+        LEMApplyGlassOption(surface, LEMGlassEnabled() && FBPEnabled(@"lemGlassHeader"), NO);
 }
 
 %end
@@ -1725,6 +1729,14 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     FBPTraceFire("chrome.FBMovableNavigationBarView.layoutSubviews");
     %orig;
     FBPAttachWordmarkGesture(self);
+    // Avoid double glass if this view wraps FBNavigationBar.
+    UIView *surface = (UIView *)self;
+    UIView *nested = FBPFirstViewWhere(surface, 80, ^BOOL(UIView *v) {
+        return v != surface && [NSStringFromClass(v.class) containsString:@"FBNavigationBar"];
+    });
+    BOOL enabled = LEMGlassEnabled() && FBPEnabled(@"lemGlassHeader") && !nested &&
+                   surface.bounds.size.height >= 20 && surface.bounds.size.height <= 160;
+    LEMApplyGlassOption(surface, enabled, NO);
 }
 
 %end
