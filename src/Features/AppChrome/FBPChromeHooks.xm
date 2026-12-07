@@ -95,6 +95,60 @@ static UIVisualEffect *LEMTabEffect(BOOL pure) {
 #endif
     return [UIBlurEffect effectWithStyle:pure ? UIBlurEffectStyleSystemUltraThinMaterial : UIBlurEffectStyleSystemThinMaterial];
 }
+// Optical Edition: a thin specular rim on our own material, no display link,
+// no image snapshots, and no extra hit-testing views. Inspired by Liquid Glass
+// UI's short-lived highlights; native UIKit supplies the actual glass material.
+static char kLEMOpticalRim;
+static char kLEMOpticalGeometry;
+static void LEMOpticalRimUpdate(UIVisualEffectView *glass) {
+    CAGradientLayer *rim = objc_getAssociatedObject(glass, &kLEMOpticalRim);
+    if (!FBPEnabled(@"lemOpticalHighlights") || !LEMGlassEnabled()) {
+        [rim removeFromSuperlayer];
+        objc_setAssociatedObject(glass, &kLEMOpticalRim, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(glass, &kLEMOpticalGeometry, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (CGRectIsEmpty(glass.bounds)) return;
+    if (!rim) {
+        rim = [CAGradientLayer layer];
+        rim.startPoint = CGPointMake(0.12, 0);
+        rim.endPoint = CGPointMake(0.88, 1);
+        rim.colors = @[(id)[UIColor.whiteColor colorWithAlphaComponent:0.86].CGColor,
+                       (id)[UIColor.whiteColor colorWithAlphaComponent:0.12].CGColor,
+                       (id)[UIColor.whiteColor colorWithAlphaComponent:0.46].CGColor];
+        rim.locations = @[@0, @0.52, @1];
+        rim.opacity = 0.34;
+        [glass.layer addSublayer:rim];
+        objc_setAssociatedObject(glass, &kLEMOpticalRim, rim, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat radius = MIN(24.0, CGRectGetHeight(glass.bounds) / 2.0);
+    NSArray *geometry = @[[NSValue valueWithCGRect:glass.bounds], @(radius)];
+    if ([geometry isEqual:objc_getAssociatedObject(glass, &kLEMOpticalGeometry)]) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    rim.frame = glass.bounds;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = rim.bounds;
+    CGRect inset = CGRectInset(rim.bounds, 0.6, 0.6);
+    mask.path = [UIBezierPath bezierPathWithRoundedRect:inset cornerRadius:MAX(0, radius-0.6)].CGPath;
+    mask.fillColor = UIColor.clearColor.CGColor;
+    mask.strokeColor = UIColor.whiteColor.CGColor;
+    mask.lineWidth = 1.0;
+    rim.mask = mask;
+    [CATransaction commit];
+    objc_setAssociatedObject(glass, &kLEMOpticalGeometry, geometry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void LEMOpticalPulse(UIVisualEffectView *glass) {
+    if (!LEMGlassEnabled() || !FBPEnabled(@"lemOpticalHighlights") || UIAccessibilityIsReduceMotionEnabled()) return;
+    CAGradientLayer *rim = objc_getAssociatedObject(glass, &kLEMOpticalRim);
+    if (!rim) return;
+    CAKeyframeAnimation *flash = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    flash.values = @[@0.34, @0.72, @0.34];
+    flash.keyTimes = @[@0, @0.11, @1];
+    flash.duration = 0.70;
+    flash.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                              [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+    [rim addAnimation:flash forKey:@"lem.optical.highlight"];
+}
 static char kLEMEffectStyle;
 static char kLEMGlassCompact;
 static NSHashTable<UIVisualEffectView *> *LEMTrackedTabGlass(void) {
@@ -118,6 +172,7 @@ static void LEMUpdateTabGlassCompact(UIViewController *owner, double fraction) {
         BOOL compact = LEMGlassEnabled() && FBPEnabled(@"lemGlassAutoCompact") &&
             !UIAccessibilityIsReduceMotionEnabled() && fraction >= (wasCompact ? 0.20 : 0.45);
         if (wasCompact == compact) continue;
+        LEMOpticalPulse(glass);
         objc_setAssociatedObject(glass, &kLEMGlassCompact, @(compact), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         CGAffineTransform target = compact ? CGAffineTransformMakeScale(0.96, 0.96) : CGAffineTransformIdentity;
         // The effect view's layout remains owned by Facebook; animate its layer
@@ -210,10 +265,12 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
         return;
     }
     if (CGRectIsEmpty(bar.bounds)) return;
+    // Small navigation surfaces use native glass; full comment sheets retain readable blur.
+    BOOL optical = nativeTab || (CGRectGetHeight(bar.bounds) >= 20 && CGRectGetHeight(bar.bounds) <= 160);
     if (!glass) {
         objc_setAssociatedObject(bar, &kLEMOriginalBackground, bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         BOOL pure = FBPEnabled(@"lemPureGlass");
-        glass = [[UIVisualEffectView alloc] initWithEffect:nativeTab ? LEMTabEffect(pure) :
+        glass = [[UIVisualEffectView alloc] initWithEffect:optical ? LEMTabEffect(pure) :
                  [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass.userInteractionEnabled = NO;
@@ -236,7 +293,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
     BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     BOOL pure = FBPEnabled(@"lemPureGlass");
-    if (nativeTab && [objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
+    if (optical && [objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
         glass.effect = LEMTabEffect(pure);
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -244,6 +301,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
     LEMChristmasGlass(glass,nativeTab);
+    if (optical) LEMOpticalRimUpdate(glass);
     if (nativeTab) LEMRegisterTabGlass(glass);
 }
 static void LEMApplyGlass(UIView *bar) {
@@ -411,6 +469,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
     LEMChristmasGlass(glass,YES);
+    LEMOpticalRimUpdate(glass);
     LEMRegisterTabGlass(glass);
 }
 
