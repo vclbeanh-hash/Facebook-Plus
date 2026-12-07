@@ -116,6 +116,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemGlassElastic": @YES,
         @"lemGlassAutoCompact": @YES,
         @"lemGlassHeader": @YES,
+        @"lemOpticalHighlights": @YES,
         @"lemGraphicsSafeMode": @NO,
         @"lemThermalGuard": @YES,
         @"lemAnalyzerSnapshotsV1": @"",
