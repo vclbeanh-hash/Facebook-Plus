@@ -914,7 +914,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             ]),
             FBPSection(nil, @[
                 FBPActionRow(kActionAppIcon, FBPL(@"row.appicon.title"), FBPL(@"row.appicon.desc"), @"app.badge.fill", NO),
-                FBPActionRow(kActionBadgePreview, @"LEM Profile Badges", @"13 mẫu biểu tượng • Demo và trang trí LEM", @"sparkles", NO),
+                FBPActionRow(kActionBadgePreview, @"Huy hiệu", @"Xem trước 3 màu trang trí", @"checkmark.seal", NO),
                 FBPActionRow(kActionFonts, FBPL(@"row.fonts.title"), FBPL(@"row.fonts.desc"), @"textformat", NO),
             ]),
         ]},
@@ -1461,33 +1461,17 @@ static UIImage *LEMIconDecode(NSURL *url) {
 }
 @end
 
-@interface FBPLEMBadgePreviewController : UIViewController <PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
+// Compact, local design preview only. Does not modify Facebook account status or names.
+@interface FBPLEMBadgePreviewController : UIViewController
 @property(nonatomic,strong) UIImageView *badgeView;
-@property(nonatomic,strong) UILabel *selectionLabel;
-@property(nonatomic,strong) UILabel *sizeLabel;
 @property(nonatomic,strong) NSLayoutConstraint *badgeWidth;
 @property(nonatomic,strong) NSLayoutConstraint *badgeHeight;
-@property(nonatomic,strong) NSArray<NSDictionary *> *models;
-@property(nonatomic,strong) UISegmentedControl *palette;
+@property(nonatomic,strong) UISegmentedControl *colors;
 @property(nonatomic,strong) UISlider *sizeSlider;
-@property(nonatomic,strong) UISlider *gapSlider;
-@property(nonatomic,strong) UISlider *verticalSlider;
-@property(nonatomic,strong) UILabel *gapLabel;
-@property(nonatomic,strong) UILabel *verticalLabel;
-@property(nonatomic,strong) UIStackView *badgeLine;
-@property(nonatomic,strong) UILabel *previewName;
-@property(nonatomic,strong) UISwitch *glowSwitch;
-@property(nonatomic,strong) UISwitch *profileSwitch;
-@property(nonatomic,strong) UISwitch *everywhereSwitch;
-@property(nonatomic,strong) UITextField *profileName;
-@property(nonatomic,strong) NSArray<UIButton *> *choices;
-@property(nonatomic) NSInteger selected;
-@property(nonatomic,strong) UILabel *customStatus;
-- (void)refreshPreview;
+@property(nonatomic,strong) UILabel *sizeLabel;
 @end
 
 @implementation FBPLEMBadgePreviewController
-
 - (UILabel *)label:(NSString *)text size:(CGFloat)size bold:(BOOL)bold {
     UILabel *label = [[UILabel alloc] init];
     label.text = text;
@@ -1496,33 +1480,16 @@ static UIImage *LEMIconDecode(NSURL *url) {
     label.numberOfLines = 0;
     return label;
 }
-
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"LEM Profile Badges";
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.title = @"Huy hiệu";
     self.view.backgroundColor = FBPPanelColor();
-    self.models = @[
-        @{@"title":@"Tích xanh", @"symbol":@"checkmark.circle.fill", @"color":@0x168AFF},
-        @{@"title":@"Tích vàng", @"symbol":@"checkmark.circle.fill", @"color":@0xE9B949},
-        @{@"title":@"Tích bạc", @"symbol":@"checkmark.circle.fill", @"color":@0xA8B5C7},
-        @{@"title":@"Hoàng gia", @"symbol":@"crown.fill", @"color":@0xEBC46C},
-        @{@"title":@"Kim cương", @"symbol":@"diamond.fill", @"color":@0x66D9FF},
-        @{@"title":@"Khiên bảo vệ", @"symbol":@"shield.lefthalf.filled", @"color":@0x36C98B},
-        @{@"title":@"Ngôi sao", @"symbol":@"star.fill", @"color":@0xF8CC53},
-        @{@"title":@"Ngọn lửa", @"symbol":@"flame.fill", @"color":@0xFF7043},
-        @{@"title":@"Trái tim", @"symbol":@"heart.fill", @"color":@0xFF548B},
-        @{@"title":@"Ngôi sao LEM", @"symbol":@"sparkles", @"color":@0xBF99FF},
-        @{@"title":@"Mặt trăng", @"symbol":@"moon.stars.fill", @"color":@0xC1CCFF},
-        @{@"title":@"Tia sét", @"symbol":@"bolt.fill", @"color":@0xF5DE60},
-        @{@"title":@"Thỏ", @"symbol":@"hare.fill", @"color":@0xF7B6D2},
-    ];
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 16;
+    stack.spacing = 18;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -1530,361 +1497,96 @@ static UIImage *LEMIconDecode(NSURL *url) {
         [scroll.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:20],
         [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
         [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]
     ]];
-    UILabel *notice = [self label:@"DEMO • Mẫu thiết kế — không phải xác minh Meta" size:14 bold:YES];
-    notice.textColor = UIColor.systemYellowColor;
-    [stack addArrangedSubview:notice];
-
     UIStackView *preview = [[UIStackView alloc] init];
     preview.axis = UILayoutConstraintAxisVertical;
-    preview.spacing = 10;
+    preview.spacing = 8;
     preview.backgroundColor = FBPCardColor();
     preview.layer.cornerRadius = 18;
     preview.layoutMarginsRelativeArrangement = YES;
     preview.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(18,18,18,18);
     UIStackView *line = [[UIStackView alloc] init];
     line.alignment = UIStackViewAlignmentCenter;
-    line.spacing = 8;
+    line.spacing = 4;
     UIImageView *avatar = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.fill"]];
     avatar.tintColor = UIColor.secondaryLabelColor;
     avatar.contentMode = UIViewContentModeScaleAspectFit;
-    [NSLayoutConstraint activateConstraints:@[
-        [avatar.widthAnchor constraintEqualToConstant:42],
-        [avatar.heightAnchor constraintEqualToConstant:42]
-    ]];
+    [NSLayoutConstraint activateConstraints:@[[avatar.widthAnchor constraintEqualToConstant:42],[avatar.heightAnchor constraintEqualToConstant:42]]];
     [line addArrangedSubview:avatar];
+    [line setCustomSpacing:10 afterView:avatar];
     UILabel *name = [self label:@"Hồ sơ mẫu" size:17 bold:YES];
     [name setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [line addArrangedSubview:name];
-    self.badgeLine = line;
-    self.previewName = name;
     self.badgeView = [[UIImageView alloc] init];
     self.badgeView.contentMode = UIViewContentModeScaleAspectFit;
-    self.badgeWidth = [self.badgeView.widthAnchor constraintEqualToConstant:20];
-    self.badgeHeight = [self.badgeView.heightAnchor constraintEqualToConstant:20];
+    self.badgeWidth = [self.badgeView.widthAnchor constraintEqualToConstant:16];
+    self.badgeHeight = [self.badgeView.heightAnchor constraintEqualToConstant:16];
     [NSLayoutConstraint activateConstraints:@[self.badgeWidth,self.badgeHeight]];
     [line addArrangedSubview:self.badgeView];
     [line addArrangedSubview:[[UIView alloc] init]];
     [preview addArrangedSubview:line];
-    self.selectionLabel = [self label:@"DEMO" size:14 bold:YES];
-    [preview addArrangedSubview:self.selectionLabel];
+    UILabel *notice = [self label:@"Xem trước trang trí · Không phải xác minh Meta" size:12 bold:NO];
+    notice.textColor = UIColor.secondaryLabelColor;
+    [preview addArrangedSubview:notice];
     [stack addArrangedSubview:preview];
-
-    [stack addArrangedSubview:[self label:@"Chọn biểu tượng" size:17 bold:YES]];
-    NSMutableArray<UIButton *> *choices = [NSMutableArray array];
-    for (NSInteger i = 0; i < (NSInteger)self.models.count; i += 3) {
-        UIStackView *row = [[UIStackView alloc] init];
-        row.axis = UILayoutConstraintAxisHorizontal;
-        row.distribution = UIStackViewDistributionFillEqually;
-        row.spacing = 8;
-        for (NSInteger j = i; j < i+3; j++) {
-            if (j >= (NSInteger)self.models.count) { [row addArrangedSubview:[[UIView alloc] init]]; continue; }
-            NSDictionary *model = self.models[j];
-            UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-            UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-            config.title = model[@"title"];
-            config.image = [UIImage systemImageNamed:model[@"symbol"]];
-            config.imagePlacement = NSDirectionalRectEdgeTop;
-            config.imagePadding = 7;
-            config.baseBackgroundColor = FBPCardColor();
-            config.baseForegroundColor = [self colorForValue:[model[@"color"] unsignedIntValue]];
-            config.contentInsets = NSDirectionalEdgeInsetsMake(10,3,10,3);
-            button.configuration = config;
-            button.tag = j;
-            [button addTarget:self action:@selector(choose:) forControlEvents:UIControlEventTouchUpInside];
-            [button.heightAnchor constraintGreaterThanOrEqualToConstant:78].active = YES;
-            [row addArrangedSubview:button];
-            [choices addObject:button];
-        }
-        [stack addArrangedSubview:row];
-    }
-    self.choices = choices;
-    [stack addArrangedSubview:[self label:@"Custom Icon" size:17 bold:YES]];
-    self.customStatus = [self label:@"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo." size:13 bold:NO];
-    self.customStatus.textColor = UIColor.secondaryLabelColor;
-    [stack addArrangedSubview:self.customStatus];
-    NSArray *actions = @[@[@"Chọn ảnh từ thư viện",@"photo.on.rectangle",NSStringFromSelector(@selector(pickPhoto))],
-        @[@"Nhập ảnh từ Tệp",@"folder",NSStringFromSelector(@selector(pickFile))],
-        @[@"Emoji nguyên bản",@"face.smiling",NSStringFromSelector(@selector(pickEmoji))],
-        @[@"Kho icon đã lưu",@"square.grid.2x2",NSStringFromSelector(@selector(openIconLibrary))],
-        @[@"Quay về icon có sẵn",@"arrow.uturn.backward",NSStringFromSelector(@selector(clearCustom))]];
-    for (NSArray *action in actions) {
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
-        cfg.title = action[0]; cfg.image = [UIImage systemImageNamed:action[1]];
-        cfg.imagePadding = 10;
-        button.configuration = cfg;
-        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-        [button addTarget:self action:NSSelectorFromString(action[2]) forControlEvents:UIControlEventTouchUpInside];
-        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-        [stack addArrangedSubview:button];
-    }
-    [stack addArrangedSubview:[self label:@"Màu sắc" size:17 bold:YES]];
-    self.palette = [[UISegmentedControl alloc] initWithItems:@[@"Gốc",@"Xanh",@"Vàng",@"Hồng",@"Tím"]];
-    [self.palette addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.palette];
-    self.sizeLabel = [self label:@"Kích thước" size:16 bold:YES];
+    [stack addArrangedSubview:[self label:@"Màu huy hiệu" size:16 bold:YES]];
+    self.colors = [[UISegmentedControl alloc] initWithItems:@[@"Xanh",@"Vàng",@"Bạc"]];
+    self.colors.selectedSegmentIndex = MAX(0,MIN(2,(NSInteger)[FBPPrefs.shared doubleForKey:@"lemOpticalBadgeColor"]));
+    [self.colors addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:self.colors];
+    self.sizeLabel = [self label:@"" size:16 bold:YES];
     [stack addArrangedSubview:self.sizeLabel];
     self.sizeSlider = [[UISlider alloc] init];
     self.sizeSlider.minimumValue = 12;
-    self.sizeSlider.maximumValue = 30;
+    self.sizeSlider.maximumValue = 20;
+    self.sizeSlider.value = MAX(12,MIN(20,[FBPPrefs.shared doubleForKey:@"lemOpticalBadgeSize"]));
     [self.sizeSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:self.sizeSlider];
-    self.gapLabel = [self label:@"Khoảng cách ngang" size:16 bold:YES];
-    [stack addArrangedSubview:self.gapLabel];
-    self.gapSlider = [[UISlider alloc] init];
-    self.gapSlider.minimumValue = 0;
-    self.gapSlider.maximumValue = 32;
-    self.gapSlider.accessibilityLabel = @"Khoảng cách ngang";
-    [self.gapSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.gapSlider];
-    self.verticalLabel = [self label:@"Căn cao thấp" size:16 bold:YES];
-    [stack addArrangedSubview:self.verticalLabel];
-    self.verticalSlider = [[UISlider alloc] init];
-    self.verticalSlider.minimumValue = -12;
-    self.verticalSlider.maximumValue = 12;
-    self.verticalSlider.accessibilityLabel = @"Căn cao thấp";
-    [self.verticalSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.verticalSlider];
-    UIStackView *glow = [[UIStackView alloc] init];
-    glow.alignment = UIStackViewAlignmentCenter;
-    [glow addArrangedSubview:[self label:@"Phát sáng nhẹ" size:16 bold:NO]];
-    [glow addArrangedSubview:[[UIView alloc] init]];
-    self.glowSwitch = [[UISwitch alloc] init];
-    [self.glowSwitch addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
-    [glow addArrangedSubview:self.glowSwitch];
-    [stack addArrangedSubview:glow];
-
-    UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
-    [reset setTitle:@"Khôi phục mặc định" forState:UIControlStateNormal];
-    [reset addTarget:self action:@selector(resetPreview) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:reset];
-    [stack addArrangedSubview:[self label:@"Trang trí tên trên máy này (Beta)" size:17 bold:YES]];
-    UILabel *hint = [self label:@"Nhập đúng tên hiển thị. Căn khoảng cách và độ cao bằng hai thanh trượt. Dấu tích tròn là biểu tượng trang trí, không phải xác minh Meta." size:13 bold:NO];
-    hint.textColor = UIColor.secondaryLabelColor;
-    [stack addArrangedSubview:hint];
-    self.profileName = [[UITextField alloc] init];
-    self.profileName.borderStyle = UITextBorderStyleRoundedRect;
-    self.profileName.placeholder = @"Tên hiển thị chính xác";
-    self.profileName.text = [FBPPrefs.shared stringForKey:@"lemProfileDecorationName"];
-    [self.profileName addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventEditingDidEnd];
-    [stack addArrangedSubview:self.profileName];
-    UIStackView *profileRow = [[UIStackView alloc] init];
-    profileRow.alignment = UIStackViewAlignmentCenter;
-    [profileRow addArrangedSubview:[self label:@"Hiện cạnh tên" size:16 bold:NO]];
-    [profileRow addArrangedSubview:[[UIView alloc] init]];
-    self.profileSwitch = [[UISwitch alloc] init];
-    self.profileSwitch.on = FBPEnabled(@"lemProfileDecorationEnabled");
-    [self.profileSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
-    [profileRow addArrangedSubview:self.profileSwitch];
-    [stack addArrangedSubview:profileRow];
-    UIStackView *allRow = [[UIStackView alloc] init];
-    allRow.alignment = UIStackViewAlignmentCenter;
-    allRow.spacing = 10;
-    [allRow addArrangedSubview:[self label:@"Bài viết và bình luận (Beta)" size:16 bold:NO]];
-    [allRow addArrangedSubview:[[UIView alloc] init]];
-    self.everywhereSwitch = [[UISwitch alloc] init];
-    self.everywhereSwitch.on = FBPEnabled(@"lemBadgeEverywhere");
-    [self.everywhereSwitch addTarget:self action:@selector(saveProfileDecoration:) forControlEvents:UIControlEventValueChanged];
-    [allRow addArrangedSubview:self.everywhereSwitch];
-    [stack addArrangedSubview:allRow];
-    UILabel *scopeHint = [self label:@"Chỉ icon trang trí tương thích. Các dấu tích tròn hiện chỉ hỗ trợ trang cá nhân. Tên nằm trong dòng trạng thái dài chỉ được trang trí nếu lớp chữ hỗ trợ." size:13 bold:NO];
-    scopeHint.textColor = UIColor.secondaryLabelColor;
-    [stack addArrangedSubview:scopeHint];
-    self.selected = MAX(0, MIN((NSInteger)self.models.count - 1, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewIndex"]));
-    self.palette.selectedSegmentIndex = MAX(0, MIN(4, (NSInteger)[FBPPrefs.shared doubleForKey:@"lemBadgePreviewPalette"]));
-    self.sizeSlider.value = MAX(12, MIN(30, [FBPPrefs.shared doubleForKey:@"lemBadgePreviewSize"]));
-    self.glowSwitch.on = FBPEnabled(@"lemBadgePreviewGlow");
-    self.gapSlider.value = MAX(0, MIN(32, [FBPPrefs.shared doubleForKey:@"lemBadgeGap"]));
-    self.verticalSlider.value = MAX(-12, MIN(12, [FBPPrefs.shared doubleForKey:@"lemBadgeVertical"]));
     [self refreshPreview];
-}
-- (UIColor *)colorForValue:(unsigned int)value {
-    return [UIColor colorWithRed:((value >> 16) & 255)/255.0
-        green:((value >> 8) & 255)/255.0 blue:(value & 255)/255.0 alpha:1.0];
-}
-- (void)customMessage:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Custom Icon" message:message
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)selectImage:(NSString *)identifier {
-    [FBPPrefs.shared setString:identifier forKey:@"lemBadgePreviewImage"];
-    [FBPPrefs.shared commit];
-    [self refreshPreview];
-}
-- (void)importFinished:(NSString *)identifier {
-    if (identifier.length) [self selectImage:identifier];
-    else [self customMessage:@"Không đọc được ảnh hoặc không lưu được tệp."];
-}
-- (void)pickPhoto {
-    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
-    cfg.filter = PHPickerFilter.imagesFilter;
-    cfg.selectionLimit = 1;
-    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:cfg];
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    NSItemProvider *provider = results.firstObject.itemProvider;
-    [picker dismissViewControllerAnimated:YES completion:^{
-        if (!provider) return;
-        NSString *type = UTTypeImage.identifier;
-        for (NSString *candidate in provider.registeredTypeIdentifiers) {
-            if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { type = candidate; break; }
-        }
-        [provider loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url, NSError *error) {
-            NSString *identifier = error ? nil : LEMIconSave(LEMIconDecode(url));
-            dispatch_async(dispatch_get_main_queue(), ^{ [self importFinished:identifier]; });
-        }];
-    }];
-}
-- (void)pickFile {
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
-    picker.delegate = self;
-    picker.allowsMultipleSelection = NO;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    (void)controller;
-    NSURL *url = urls.firstObject;
-    if (!url) return;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        BOOL scoped = [url startAccessingSecurityScopedResource];
-        NSString *identifier = LEMIconSave(LEMIconDecode(url));
-        if (scoped) [url stopAccessingSecurityScopedResource];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self importFinished:identifier]; });
-    });
-}
-- (void)pickEmoji {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Emoji nguyên bản"
-        message:@"Nhập 1 emoji từ bàn phím, ví dụ 😂 🐰 😍. Emoji trang trí tương thích sẽ hiện cạnh tên, ảnh và ký hiệu khác chỉ xem trước."
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder=@"🐰";
-        field.autocorrectionType=UITextAutocorrectionTypeNo;
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Sử dụng" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        NSString *value = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!value.length || value.length>32 || [value rangeOfComposedCharacterSequenceAtIndex:0].length != value.length) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf customMessage:@"Hãy nhập đúng một emoji."]; });
-            return;
-        }
-        if ([LEMDecorativeEmojiChoices() containsObject:value]) {
-            [FBPPrefs.shared setString:value forKey:@"lemBadgeEmoji"];
-            [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-            [FBPPrefs.shared commit];
-            [weakSelf refreshPreview];
-        } else {
-            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf customMessage:@"Emoji này chưa hỗ trợ cạnh tên. Hãy chọn emoji cảm xúc, động vật, hoa hoặc trái tim từ bàn phím."]; });
-        }
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)openIconLibrary {
-    FBPLEMIconLibraryController *library = [[FBPLEMIconLibraryController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    __weak typeof(self) weakSelf=self;
-    library.onSelect = ^(NSString *identifier) { [weakSelf selectImage:identifier]; };
-    library.onDelete = ^(NSString *identifier) {
-        if ([identifier isEqualToString:[FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]]) {
-            [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-            [FBPPrefs.shared commit];
-            [weakSelf refreshPreview];
-        }
-    };
-    [self.navigationController pushViewController:library animated:YES];
-}
-- (void)clearCustom {
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-    [FBPPrefs.shared commit];
-    [self refreshPreview];
-}
-- (void)choose:(UIButton *)button {
-    self.selected = button.tag;
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-    [self changed:button];
-    [FBPPrefs.shared commit];
 }
 - (void)changed:(id)sender {
     (void)sender;
-    [FBPPrefs.shared setDouble:self.selected forKey:@"lemBadgePreviewIndex"];
-    [FBPPrefs.shared setDouble:self.palette.selectedSegmentIndex forKey:@"lemBadgePreviewPalette"];
-    [FBPPrefs.shared setDouble:self.sizeSlider.value forKey:@"lemBadgePreviewSize"];
-    [FBPPrefs.shared setBool:self.glowSwitch.on forKey:@"lemBadgePreviewGlow"];
-    [FBPPrefs.shared setDouble:roundf(self.gapSlider.value) forKey:@"lemBadgeGap"];
-    [FBPPrefs.shared setDouble:roundf(self.verticalSlider.value) forKey:@"lemBadgeVertical"];
-    // Store local preview settings only. No global appearance-change broadcast.
+    [FBPPrefs.shared setDouble:self.colors.selectedSegmentIndex forKey:@"lemOpticalBadgeColor"];
+    [FBPPrefs.shared setDouble:roundf(self.sizeSlider.value) forKey:@"lemOpticalBadgeSize"];
     [self refreshPreview];
 }
-- (void)saveProfileDecoration:(id)sender {
-    (void)sender;
-    NSString *name = [self.profileName.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-    if (name.length == 0) [self.profileSwitch setOn:NO animated:YES];
-    [FBPPrefs.shared setString:name forKey:@"lemProfileDecorationName"];
-    [FBPPrefs.shared setBool:self.profileSwitch.on forKey:@"lemProfileDecorationEnabled"];
-    [FBPPrefs.shared setBool:self.everywhereSwitch.on forKey:@"lemBadgeEverywhere"];
-    [FBPPrefs.shared commit];
-}
-- (void)resetPreview {
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgeEmoji"];
-    [FBPPrefs.shared setString:@"" forKey:@"lemBadgePreviewImage"];
-    self.selected = 0;
-    self.palette.selectedSegmentIndex = 0;
-    self.sizeSlider.value = 19;
-    self.gapSlider.value = 14;
-    self.verticalSlider.value = 0;
-    self.glowSwitch.on = NO;
-    [self changed:nil];
-    [FBPPrefs.shared commit];
-}
 - (void)refreshPreview {
-    NSDictionary *model = self.models[self.selected];
-    NSArray<NSNumber *> *colors = @[@0,@0x168AFF,@0xE9B949,@0xFF548B,@0xBF99FF];
-    NSInteger p = self.palette.selectedSegmentIndex;
-    unsigned int rgb = p > 0 && p < (NSInteger)colors.count ? colors[p].unsignedIntValue : [model[@"color"] unsignedIntValue];
-    UIColor *color = [self colorForValue:rgb];
+    NSArray<UIColor *> *colors = @[
+        [UIColor colorWithRed:0.09 green:0.60 blue:0.95 alpha:1],
+        [UIColor colorWithRed:0.84 green:0.67 blue:0.24 alpha:1],
+        [UIColor colorWithRed:0.60 green:0.65 blue:0.72 alpha:1]
+    ];
+    NSInteger index = MAX(0,MIN(2,self.colors.selectedSegmentIndex));
+    UIColor *color = colors[index];
     CGFloat size = roundf(self.sizeSlider.value);
     self.badgeWidth.constant = size;
     self.badgeHeight.constant = size;
-    UIImage *imported = LEMIconRead([FBPPrefs.shared stringForKey:@"lemBadgePreviewImage"]);
-    UIImage *emoji = LEMDecorativeEmojiImage();
-    UIImage *image = imported ?: emoji ?: [UIImage systemImageNamed:model[@"symbol"]];
-    BOOL originalColor = imported != nil || emoji != nil;
-    self.palette.enabled = !originalColor;
-    self.customStatus.text = imported ? @"Ảnh màu gốc • Chỉ xem trước Demo. Muốn đổi icon cạnh tên, hãy chọn Emoji nguyên bản." :
-        emoji ? @"Emoji màu gốc • Có thể hiện cạnh tên trên giao diện tương thích." :
-        @"Emoji trang trí cạnh tên; ảnh nhập chỉ xem trước Demo.";
-    self.badgeView.image = image ?: [UIImage systemImageNamed:@"star.fill"];
-    self.badgeView.tintColor = color;
-    self.badgeView.layer.shadowColor = color.CGColor;
-    self.badgeView.layer.shadowOpacity = self.glowSwitch.on ? 0.65 : 0;
-    self.badgeView.layer.shadowRadius = 6;
-    self.badgeView.layer.shadowOffset = CGSizeZero;
-    self.selectionLabel.text = [NSString stringWithFormat:@"DEMO • %@ • Không xác minh",imported ? @"Ảnh tự chọn" : emoji ? LEMSelectedDecorativeEmoji() : model[@"title"]];
     self.sizeLabel.text = [NSString stringWithFormat:@"Kích thước: %.0f pt",size];
-    CGFloat gap = roundf(self.gapSlider.value);
-    CGFloat vertical = roundf(self.verticalSlider.value);
-    self.gapLabel.text = [NSString stringWithFormat:@"Khoảng cách ngang: %.0f pt",gap];
-    self.verticalLabel.text = [NSString stringWithFormat:@"Căn cao thấp: %+.0f pt",vertical];
-    [self.badgeLine setCustomSpacing:gap afterView:self.previewName];
-    self.badgeView.transform = CGAffineTransformMakeTranslation(0, vertical);
-    for (UIButton *button in self.choices) {
-        button.layer.cornerRadius = 10;
-        button.layer.borderWidth = !originalColor && button.tag == self.selected ? 2 : 0;
-        button.layer.borderColor = color.CGColor;
-        button.accessibilityTraits = UIAccessibilityTraitButton | (!originalColor && button.tag == self.selected ? UIAccessibilityTraitSelected : 0);
-    }
+    // Render a small scalloped badge with a white check, solely in this preview.
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24,24)];
+    self.badgeView.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        UIBezierPath *outline = [UIBezierPath bezierPath];
+        for (NSInteger i=0;i<20;i++) {
+            CGFloat angle = -M_PI_2 + (CGFloat)i*M_PI/10.0;
+            CGFloat radius = i%2 == 0 ? 11.4 : 9.5;
+            CGPoint p = CGPointMake(12+cos(angle)*radius,12+sin(angle)*radius);
+            if (i==0) [outline moveToPoint:p]; else [outline addLineToPoint:p];
+        }
+        [outline closePath]; [color setFill]; [outline fill];
+        UIBezierPath *check = [UIBezierPath bezierPath];
+        [check moveToPoint:CGPointMake(6.8,12)];
+        [check addLineToPoint:CGPointMake(10.3,15.5)];
+        [check addLineToPoint:CGPointMake(17.2,8.4)];
+        check.lineWidth = 2.4;
+        check.lineCapStyle = kCGLineCapRound;
+        check.lineJoinStyle = kCGLineJoinRound;
+        [UIColor.whiteColor setStroke]; [check stroke];
+    }];
 }
 @end
 
