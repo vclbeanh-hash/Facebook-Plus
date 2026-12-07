@@ -35,6 +35,12 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
             if (!oldSakura) [_defaults setBool:NO forKey:@"lemSakuraPetals"];
             [_defaults setBool:YES forKey:@"lemStudioIndependentV1"];
         }
+        // Pure Edition: clear old seasonal flags even on upgrades.
+        for (NSString *key in @[@"lemStudioSakura", @"lemStudioPink", @"lemSakuraPetals",
+                                @"lemSakuraAccent", @"lemStudioBranding", @"lemStudioRotate"]) {
+            [_defaults setBool:NO forKey:key];
+        }
+        [_defaults setDouble:0 forKey:@"lemStudioMotion"];
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
@@ -107,6 +113,12 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         FBPKeyLanguage         : @"vi",
         @"lemGlassEnabled"     : @YES,
         @"lemGlassTransparency": @0.70,
+        @"lemGlassElastic": @YES,
+        @"lemGlassAutoCompact": @YES,
+        @"lemGlassHeader": @YES,
+        @"lemGraphicsSafeMode": @NO,
+        @"lemThermalGuard": @YES,
+        @"lemAnalyzerSnapshotsV1": @"",
         @"lemSmartPerformance" : @YES,
         @"lemPureGlass"        : @YES,
         @"lemGlassComments"    : @NO,
@@ -121,7 +133,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemThemeName": @"Sakura",
         @"lemThemeBase": @"#160E18",
         @"lemThemeCard": @"#251925",
-        @"lemSakuraAccent": @YES,
+        @"lemSakuraAccent": @NO,
         @"lemSakuraPetals": @NO,
         @"lemSakuraFlowerStyle": @0,
         @"lemSakuraDensity": @1,

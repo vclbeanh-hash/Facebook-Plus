@@ -80,6 +80,7 @@ static NSString *const kActionCacheSchedule = @"cacheSchedule";
 static NSString *const kActionAppIcon     = @"appIcon";
 static NSString *const kActionBadgePreview = @"lemBadgePreview";
 static NSString *const kActionStudio = @"lemStudio";
+static NSString *const kActionAnalyzer = @"lemProfileAnalyzer";
 static NSString *const kActionFonts       = @"fonts";
 static NSString *const kActionWelcome     = @"welcome";
 static NSString *const kActionReset       = @"reset";
@@ -899,7 +900,13 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
         @{ kRowTitle : FBPL(@"cat.appearance.title"), kRowDesc : FBPL(@"cat.appearance.summary"),
            kRowIcon : @"magic", kRowCategory : @[
             FBPSection(nil, @[
-                FBPActionRow(kActionStudio, @"Chủ đề & giao diện", @"Theme • Hiệu ứng • Logo • Emoji • Kính", @"paintpalette", NO),
+                FBPSwitchRow(@"lemGlassEnabled", @"Liquid Glass", @"Kính trên các bề mặt tương thích", @"square.on.square"),
+                FBPSwitchRow(@"lemPureGlass", @"Pure Glass", @"Vật liệu kính trong suốt", @"drop"),
+                @{ kRowType : kTypeSlider, kRowKey : @"lemGlassTransparency", kRowTitle : @"Độ trong suốt", kRowIcon : @"slider.horizontal.3" },
+                FBPSwitchRow(@"lemGlassHeader", @"Kính thanh tiêu đề", nil, @"rectangle.topthird.inset.filled"),
+                FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
+                FBPSwitchRow(@"lemGlassElastic", @"Đàn hồi", nil, @"waveform.path"),
+                FBPSwitchRow(@"lemGlassAutoCompact", @"Thu gọn kính theo cuộn", nil, @"arrow.down.right.and.arrow.up.left"),
             ]),
             FBPSection(nil, @[
                 FBPSwitchRow(FBPKeyDisableHDR, FBPL(@"row.disablehdr.title"), FBPL(@"row.disablehdr.desc"), @"sun.max"),
@@ -922,6 +929,20 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
             FBPSection(nil, @[
                 FBPInfoRow(@"Premium Demo", @"Mô phỏng", @"crown.fill", nil),
                 FBPInfoRow(@"Quyền lợi thực tế", @"Không kích hoạt", @"lock.fill", nil),
+            ]),
+        ]},
+        @{ kRowTitle : @"Hiệu năng & an toàn", kRowDesc : @"Nhiệt độ • Pin • Khôi phục giao diện",
+           kRowIcon : @"gauge", kRowCategory : @[
+            FBPSection(@"Chế độ an toàn chỉ tắt các hiệu ứng đồ họa LEM, không vô hiệu hóa toàn bộ tweak. Mở lại Facebook nếu giao diện chưa phục hồi.", @[
+                FBPSwitchRow(@"lemGraphicsSafeMode", @"Chế độ an toàn đồ họa", @"Tạm tắt kính và trang trí", @"shield"),
+                FBPSwitchRow(@"lemThermalGuard", @"Bảo vệ nhiệt", @"Tắt kính khi iOS báo nhiệt độ nghiêm trọng", @"thermometer"),
+                FBPSwitchRow(@"lemSmartPerformance", @"Tiết kiệm pin", @"Giảm hiệu ứng khi bật chế độ nguồn điện thấp", @"battery.75"),
+            ]),
+        ]},
+        @{ kRowTitle : @"Phân tích tài khoản", kRowDesc : @"Bạn bè • Follower • Lịch sử cục bộ",
+           kRowIcon : @"chart.xyaxis.line", kRowCategory : @[
+            FBPSection(@"Lưu số liệu từ chính trang cá nhân của bạn. Không tự truy xuất Facebook hoặc sử dụng dữ liệu giả.", @[
+                FBPActionRow(kActionAnalyzer, @"LEM Profile Analyzer", @"Số liệu, biến động và biểu đồ", @"chart.line.uptrend.xyaxis", NO),
             ]),
         ]},
         @{ kRowTitle : @"Tùy chỉnh thanh tab", kRowDesc : @"Ẩn tab tùy chọn trên giao diện tương thích",
@@ -1223,7 +1244,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.stack=glass;
     [self addSwitch:@"Màu nhấn nút & Story (Beta)" key:@"lemSakuraAccent"];
     [self addSwitch:@"Kính màu khi tắt chủ đề" key:@"lemStudioPink"];
-    [self addSwitch:@"Kính lỏng" key:@"lemGlassEnabled"];
+    [self addSwitch:@"Liquid Glass 2.0" key:@"lemGlassEnabled"];
+    [self addSwitch:@"Đàn hồi khi chuyển trạng thái" key:@"lemGlassElastic"];
+    [self addSwitch:@"Thu gọn kính theo cuộn native" key:@"lemGlassAutoCompact"];
     [self addSwitch:@"Pure Glass" key:@"lemPureGlass"];
     [self addSwitch:@"OLED đen khi tắt chủ đề" key:FBPKeyOLED];
     [self addSwitch:@"Đường phân cách bài viết" key:FBPKeyOLEDDividers];
@@ -1866,6 +1889,241 @@ static UIImage *LEMIconDecode(NSURL *url) {
 
 #pragma mark - Category detail page
 
+
+#pragma mark - LEM Profile Analyzer (local, explicit snapshots)
+
+static NSString *const kLEMAnalyzerKey = @"lemAnalyzerSnapshotsV1";
+
+static NSArray<NSDictionary *> *LEMAnalyzerRead(void) {
+    NSString *raw = [FBPPrefs.shared stringForKey:kLEMAnalyzerKey];
+    NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length) return @[];
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![object isKindOfClass:NSArray.class]) return @[];
+    NSMutableArray<NSDictionary *> *valid = [NSMutableArray array];
+    for (id entry in (NSArray *)object) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        if (![entry[@"friends"] isKindOfClass:NSNumber.class] ||
+            ![entry[@"followers"] isKindOfClass:NSNumber.class] ||
+            ![entry[@"time"] isKindOfClass:NSNumber.class]) continue;
+        if ([entry[@"friends"] longLongValue] < 0 || [entry[@"followers"] longLongValue] < 0 ||
+            [entry[@"friends"] longLongValue] > 1000000000LL ||
+            [entry[@"followers"] longLongValue] > 1000000000LL ||
+            [entry[@"time"] doubleValue] <= 0) continue;
+        [valid addObject:entry];
+    }
+    [valid sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"time"] compare:b[@"time"]];
+    }];
+    return valid.count > 180 ? [valid subarrayWithRange:NSMakeRange(valid.count - 180, 180)] : valid;
+}
+
+static BOOL LEMAnalyzerWrite(NSArray<NSDictionary *> *entries) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:entries options:0 error:NULL];
+    if (!data) return NO;
+    NSString *raw = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!raw) return NO;
+    [FBPPrefs.shared setString:raw forKey:kLEMAnalyzerKey];
+    [FBPPrefs.shared commit];
+    return YES;
+}
+
+static NSNumber *LEMAnalyzerCount(NSString *text) {
+    NSString *clean = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!clean.length || clean.length > 10 ||
+        [clean rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound) return nil;
+    long long value = clean.longLongValue;
+    return value <= 1000000000LL ? @(value) : nil;
+}
+
+static NSString *LEMAnalyzerNumber(NSNumber *value) {
+    return [NSNumberFormatter localizedStringFromNumber:value numberStyle:NSNumberFormatterDecimalStyle];
+}
+
+static NSString *LEMAnalyzerDate(NSNumber *time) {
+    return [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:time.doubleValue]
+        dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+}
+
+@interface LEMAnalyzerGraph : UIView
+@property(nonatomic, copy) NSArray<NSDictionary *> *entries;
+@property(nonatomic, copy) NSString *metric;
+@property(nonatomic, strong) UIColor *lineColor;
+@end
+@implementation LEMAnalyzerGraph
+- (void)drawRect:(CGRect)rect {
+    (void)rect;
+    CGRect plot = CGRectInset(self.bounds, 14, 14);
+    if (plot.size.width <= 0 || plot.size.height <= 0 || !self.entries.count) return;
+    double lo = [self.entries.firstObject[self.metric] doubleValue];
+    double hi = lo;
+    for (NSDictionary *entry in self.entries) {
+        double value = [entry[self.metric] doubleValue];
+        lo = MIN(lo, value); hi = MAX(hi, value);
+    }
+    UIColor *grid = UIColor.separatorColor;
+    [grid setStroke];
+    UIBezierPath *guides = [UIBezierPath bezierPath]; guides.lineWidth = 0.5;
+    for (NSInteger i = 0; i < 3; i++) {
+        CGFloat y = CGRectGetMinY(plot) + plot.size.height * i / 2.0;
+        [guides moveToPoint:CGPointMake(CGRectGetMinX(plot), y)];
+        [guides addLineToPoint:CGPointMake(CGRectGetMaxX(plot), y)];
+    }
+    [guides stroke];
+    double start = [self.entries.firstObject[@"time"] doubleValue];
+    double finish = [self.entries.lastObject[@"time"] doubleValue];
+    UIBezierPath *line = [UIBezierPath bezierPath]; line.lineWidth = 2.5;
+    line.lineJoinStyle = kCGLineJoinRound;
+    [self.lineColor setStroke]; [self.lineColor setFill];
+    NSUInteger i = 0;
+    for (NSDictionary *entry in self.entries) {
+        double x = finish > start ? ([entry[@"time"] doubleValue] - start) / (finish - start) : 0.5;
+        double value = [entry[self.metric] doubleValue];
+        double y = hi > lo ? (value - lo) / (hi - lo) : 0.5;
+        CGPoint p = CGPointMake(CGRectGetMinX(plot) + x * plot.size.width,
+                                 CGRectGetMaxY(plot) - y * plot.size.height);
+        if (i++ == 0) [line moveToPoint:p]; else [line addLineToPoint:p];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x-2.5,p.y-2.5,5,5)] fill];
+    }
+    [line stroke];
+}
+@end
+
+@interface LEMProfileAnalyzerController : UIViewController
+@property(nonatomic, strong) UIStackView *stack;
+@end
+@implementation LEMProfileAnalyzerController
+- (UILabel *)label:(NSString *)text size:(CGFloat)size secondary:(BOOL)secondary {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:size weight:secondary ? UIFontWeightRegular : UIFontWeightSemibold];
+    label.textColor = secondary ? UIColor.secondaryLabelColor : UIColor.labelColor;
+    label.numberOfLines = 0;
+    return label;
+}
+- (UIButton *)button:(NSString *)title action:(SEL)action destructive:(BOOL)destructive {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
+    cfg.title = title; cfg.baseForegroundColor = destructive ? UIColor.systemRedColor : UIColor.systemBlueColor;
+    button.configuration = cfg;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    return button;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"LEM Profile Analyzer";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+    self.stack = [[UIStackView alloc] init];
+    self.stack.axis = UILayoutConstraintAxisVertical;
+    self.stack.spacing = 12;
+    self.stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:self.stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:18],
+        [self.stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [self.stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [self.stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [self.stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+    ]];
+    [self render];
+}
+- (void)addMetric:(NSString *)title key:(NSString *)key color:(UIColor *)color entries:(NSArray<NSDictionary *> *)entries {
+    NSDictionary *last = entries.lastObject;
+    [self.stack addArrangedSubview:[self label:[NSString stringWithFormat:@"%@: %@",title,LEMAnalyzerNumber(last[key])] size:24 secondary:NO]];
+    if (entries.count > 1) {
+        long long delta = [last[key] longLongValue] - [entries[entries.count-2][key] longLongValue];
+        UILabel *change = [self label:[NSString stringWithFormat:@"%+lld so với lần lưu trước",delta] size:15 secondary:YES];
+        change.textColor = delta > 0 ? UIColor.systemGreenColor : (delta < 0 ? UIColor.systemRedColor : UIColor.secondaryLabelColor);
+        [self.stack addArrangedSubview:change];
+    }
+    NSArray *recent = entries.count > 30 ? [entries subarrayWithRange:NSMakeRange(entries.count-30,30)] : entries;
+    NSNumber *min = recent.firstObject[key], *max = min;
+    for (NSDictionary *entry in recent) {
+        if ([entry[key] compare:min] == NSOrderedAscending) min = entry[key];
+        if ([entry[key] compare:max] == NSOrderedDescending) max = entry[key];
+    }
+    LEMAnalyzerGraph *graph = [[LEMAnalyzerGraph alloc] init];
+    graph.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    graph.layer.cornerRadius = 14;
+    graph.entries = recent; graph.metric = key; graph.lineColor = color;
+    graph.contentMode = UIViewContentModeRedraw;
+    graph.isAccessibilityElement = YES;
+    graph.accessibilityLabel = [NSString stringWithFormat:@"Biểu đồ %@, từ %@ đến %@",title,LEMAnalyzerNumber(min),LEMAnalyzerNumber(max)];
+    [graph.heightAnchor constraintEqualToConstant:130].active = YES;
+    [self.stack addArrangedSubview:graph];
+    [self.stack addArrangedSubview:[self label:[NSString stringWithFormat:@"Thấp nhất %@ · Cao nhất %@ · %lu lần lưu\n%@ – %@",LEMAnalyzerNumber(min),LEMAnalyzerNumber(max),(unsigned long)recent.count,LEMAnalyzerDate(recent.firstObject[@"time"]),LEMAnalyzerDate(recent.lastObject[@"time"])] size:12 secondary:YES]];
+}
+- (void)render {
+    for (UIView *view in [self.stack.arrangedSubviews copy]) {
+        [self.stack removeArrangedSubview:view]; [view removeFromSuperview];
+    }
+    NSArray<NSDictionary *> *entries = LEMAnalyzerRead();
+    [self.stack addArrangedSubview:[self label:@"Số liệu trang cá nhân" size:22 secondary:NO]];
+    [self.stack addArrangedSubview:[self label:@"Beta • Nhập số bạn bè và follower thật đang hiển thị trên Facebook của bạn. Dữ liệu chỉ lưu trên máy, chưa tự đồng bộ. Chỉ dùng cho một tài khoản; xóa lịch sử trước khi đổi tài khoản." size:14 secondary:YES]];
+    [self.stack addArrangedSubview:[self button:@"Lưu số liệu hôm nay" action:@selector(addSnapshot) destructive:NO]];
+    if (!entries.count) {
+        [self.stack addArrangedSubview:[self label:@"Chưa có dữ liệu. Lưu lần đầu để tạo mốc thống kê; lưu lần tiếp theo để thấy mức tăng giảm." size:16 secondary:YES]];
+        return;
+    }
+    [self.stack addArrangedSubview:[self label:[@"Cập nhật: " stringByAppendingString:LEMAnalyzerDate(entries.lastObject[@"time"])] size:13 secondary:YES]];
+    [self addMetric:@"Bạn bè" key:@"friends" color:UIColor.systemBlueColor entries:entries];
+    [self addMetric:@"Người theo dõi" key:@"followers" color:UIColor.systemTealColor entries:entries];
+    [self.stack addArrangedSubview:[self label:@"Lịch sử (30 lần gần nhất)" size:20 secondary:NO]];
+    NSUInteger shown = 0;
+    for (NSDictionary *entry in entries.reverseObjectEnumerator) {
+        if (shown++ >= 30) break;
+        [self.stack addArrangedSubview:[self label:[NSString stringWithFormat:@"%@\n%@ bạn bè · %@ follower",LEMAnalyzerDate(entry[@"time"]),LEMAnalyzerNumber(entry[@"friends"]),LEMAnalyzerNumber(entry[@"followers"])] size:14 secondary:YES]];
+    }
+    [self.stack addArrangedSubview:[self button:@"Xóa toàn bộ lịch sử" action:@selector(clearHistory) destructive:YES]];
+}
+- (void)message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"LEM Analyzer" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)addSnapshot {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Ghi nhận số liệu" message:@"Chỉ nhập số nguyên chính xác; không dùng số làm tròn như 1,2K." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder=@"Số bạn bè"; f.keyboardType=UIKeyboardTypeNumberPad; }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder=@"Số người theo dõi"; f.keyboardType=UIKeyboardTypeNumberPad; }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        NSArray<UITextField *> *fields = weakAlert.textFields;
+        if (fields.count != 2) return;
+        NSNumber *friends=LEMAnalyzerCount(fields[0].text), *followers=LEMAnalyzerCount(fields[1].text);
+        if (!friends || !followers) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf message:@"Vui lòng nhập hai số nguyên hợp lệ."]; });
+            return;
+        }
+        NSMutableArray *entries = [LEMAnalyzerRead() mutableCopy];
+        [entries addObject:@{@"friends":friends,@"followers":followers,@"time":@([NSDate date].timeIntervalSince1970)}];
+        if (entries.count > 180) [entries removeObjectsInRange:NSMakeRange(0,entries.count-180)];
+        if (LEMAnalyzerWrite(entries)) [weakSelf render];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf message:@"Không lưu được dữ liệu."]; });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)clearHistory {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Xóa lịch sử?" message:@"Thao tác này chỉ xóa số liệu LEM trên máy." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Xóa" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) {
+        if (LEMAnalyzerWrite(@[])) [weakSelf render];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+@end
+
+
 @interface FBPSettingsDetailController : FBPTableController
 - (instancetype)initWithCategory:(NSDictionary *)category;
 @end
@@ -1917,6 +2175,8 @@ static UIImage *LEMIconDecode(NSURL *url) {
 
     if ([action isEqualToString:kActionClearCache]) {
         [self clearCache];
+    } else if ([action isEqualToString:kActionAnalyzer]) {
+        [self.navigationController pushViewController:[[LEMProfileAnalyzerController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionStudio]) {
         [self.navigationController pushViewController:[[FBPLEMStudioController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionBadgePreview]) {
@@ -2112,7 +2372,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"LEM Facebook Plus";
+    self.title = @"LEM Pure Edition";
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]
                                          style:UIBarButtonItemStylePlain

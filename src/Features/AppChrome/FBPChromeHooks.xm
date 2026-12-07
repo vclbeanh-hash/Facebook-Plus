@@ -16,6 +16,7 @@
 
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <math.h>
 
 #pragma mark - Settings gesture
 
@@ -70,7 +71,8 @@ static char kLEMGlassView;
 static char kLEMGlassTint;
 static char kLEMOriginalBackground;
 static BOOL LEMGlassEnabled(void) {
-    return FBPEnabled(@"lemGlassEnabled") &&
+    return FBPEnabled(@"lemGlassEnabled") && !FBPEnabled(@"lemGraphicsSafeMode") &&
+        !(FBPEnabled(@"lemThermalGuard") && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) &&
         !UIAccessibilityIsReduceTransparencyEnabled() &&
         !(FBPEnabled(@"lemSmartPerformance") && NSProcessInfo.processInfo.lowPowerModeEnabled);
 }
@@ -83,12 +85,59 @@ static UIVisualEffect *LEMTabEffect(BOOL pure) {
     if (@available(iOS 26.0, *)) {
         UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
             pure ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular];
+        // Interactive native material; the host still owns tab hit targets.
+        SEL interactive = NSSelectorFromString(@"setInteractive:");
+        if (!UIAccessibilityIsReduceMotionEnabled() && [effect respondsToSelector:interactive]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, interactive, YES);
+        }
         return effect;
     }
 #endif
     return [UIBlurEffect effectWithStyle:pure ? UIBlurEffectStyleSystemUltraThinMaterial : UIBlurEffectStyleSystemThinMaterial];
 }
 static char kLEMEffectStyle;
+static char kLEMGlassCompact;
+static NSHashTable<UIVisualEffectView *> *LEMTrackedTabGlass(void) {
+    static NSHashTable<UIVisualEffectView *> *views;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ views = [NSHashTable weakObjectsHashTable]; });
+    return views;
+}
+static void LEMRegisterTabGlass(UIVisualEffectView *glass) {
+    if (glass && NSThread.isMainThread) [LEMTrackedTabGlass() addObject:glass];
+}
+// Follow the host controller's own scroll transition; never change the native
+// content offset, selected tab, visibility, hit testing or navigation state.
+static void LEMUpdateTabGlassCompact(UIViewController *owner, double fraction) {
+    if (!NSThread.isMainThread || !isfinite(fraction)) return;
+    UIView *root = owner.viewIfLoaded;
+    if (!root) return;
+    for (UIVisualEffectView *glass in LEMTrackedTabGlass().allObjects) {
+        if (!glass.superview || ![glass isDescendantOfView:root]) continue;
+        BOOL wasCompact = [objc_getAssociatedObject(glass, &kLEMGlassCompact) boolValue];
+        BOOL compact = LEMGlassEnabled() && FBPEnabled(@"lemGlassAutoCompact") &&
+            !UIAccessibilityIsReduceMotionEnabled() && fraction >= (wasCompact ? 0.20 : 0.45);
+        if (wasCompact == compact) continue;
+        objc_setAssociatedObject(glass, &kLEMGlassCompact, @(compact), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGAffineTransform target = compact ? CGAffineTransformMakeScale(0.96, 0.96) : CGAffineTransformIdentity;
+        // The effect view's layout remains owned by Facebook; animate its layer
+        // only, so assigning frame during the host's layout does not accumulate.
+        [glass.layer removeAnimationForKey:@"lem.glass.spring"];
+        CATransform3D from = glass.layer.presentationLayer ? ((CALayer *)glass.layer.presentationLayer).transform : glass.layer.transform;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        glass.layer.transform = CATransform3DMakeAffineTransform(target);
+        [CATransaction commit];
+        if (FBPEnabled(@"lemGlassElastic") && !UIAccessibilityIsReduceMotionEnabled()) {
+            CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:@"transform"];
+            spring.fromValue = [NSValue valueWithCATransform3D:from];
+            spring.toValue = [NSValue valueWithCATransform3D:glass.layer.transform];
+            spring.mass = 0.8; spring.stiffness = 240; spring.damping = 21;
+            spring.duration = spring.settlingDuration;
+            [glass.layer addAnimation:spring forKey:@"lem.glass.spring"];
+        }
+    }
+}
+
 // Own glass layers only: this never changes Facebook's tap targets.
 // Small vector decorations; no external resources or changes to feed images.
 static UIImage *LEMChristmasHat(void) {
@@ -180,7 +229,8 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
         objc_setAssociatedObject(bar, &kLEMGlassTint, tint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (bar.backgroundColor != UIColor.clearColor) bar.backgroundColor = UIColor.clearColor;
-    if (!CGRectEqualToRect(glass.frame, bar.bounds)) glass.frame = bar.bounds;
+    if (!CGSizeEqualToSize(glass.bounds.size, bar.bounds.size)) glass.bounds = (CGRect){CGPointZero, bar.bounds.size};
+    glass.center = CGPointMake(CGRectGetMidX(bar.bounds), CGRectGetMidY(bar.bounds));
     glass.layer.cornerRadius = MIN(24.0, CGRectGetHeight(bar.bounds) / 2.0);
     glass.layer.cornerCurve = kCACornerCurveContinuous;
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
@@ -194,6 +244,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
     LEMChristmasGlass(glass,nativeTab);
+    if (nativeTab) LEMRegisterTabGlass(glass);
 }
 static void LEMApplyGlass(UIView *bar) {
     LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
@@ -344,7 +395,8 @@ static void FBPApplyTabBarGlass(UIView *bar) {
             UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [capsule insertSubview:glass atIndex:0];
     }
-    if (!CGRectEqualToRect(glass.frame, capsule.bounds)) glass.frame = capsule.bounds;
+    if (!CGSizeEqualToSize(glass.bounds.size, capsule.bounds.size)) glass.bounds = (CGRect){CGPointZero, capsule.bounds.size};
+    glass.center = CGPointMake(CGRectGetMidX(capsule.bounds), CGRectGetMidY(capsule.bounds));
     capsule.backgroundColor = UIColor.clearColor;
     bar.backgroundColor = UIColor.clearColor;
     capsule.layer.borderWidth = 0.0;
@@ -359,6 +411,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
         (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
     LEMChristmasGlass(glass,YES);
+    LEMRegisterTabGlass(glass);
 }
 
 // iOS 26+ liquid-glass tab bars. The classic FBTabBarContainerView /
@@ -956,9 +1009,9 @@ static void LEMStartProfileDecoration(void) {
             NSTimer *timer = [NSTimer timerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer *tick) {
                 static __weak UIWindow *lastWindow = nil;
                 UIWindow *activeWindow=[FBPToastWindow appKeyWindow];
-                LEMRefreshWordmark(activeWindow);
-                LEMRefreshSakuraEffects(activeWindow);
-                if (!FBPEnabled(@"lemProfileDecorationEnabled")) {
+                if (FBPEnabled(@"lemStudioBranding")) LEMRefreshWordmark(activeWindow);
+                if (FBPEnabled(@"lemStudioSakura")) LEMRefreshSakuraEffects(activeWindow);
+                if (!FBPEnabled(@"lemProfileDecorationEnabled") || FBPEnabled(@"lemGraphicsSafeMode")) {
                     UIView *previous = objc_getAssociatedObject(lastWindow, &kLEMProfileAccessory);
                     if (previous) previous.hidden = YES;
                     LEMClearEverywhere(lastWindow);
@@ -1006,6 +1059,7 @@ static void LEMStartProfileDecoration(void) {
 - (void)setTabBarViewOffsetFraction:(double)fraction animationKind:(NSUInteger)kind {
     FBPTraceFire("chrome.FBTabBarAndContentViewController.setTabBarViewOffsetFraction");
     %orig;
+    LEMUpdateTabGlassCompact((UIViewController *)self, fraction);
     [NSNotificationCenter.defaultCenter
         postNotificationName:FBPTabBarVisibilityDidChangeNotification
                       object:nil
@@ -1654,6 +1708,9 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     // headers, so cast to reach the view-tree helpers. The hook also runs for the
     // KVO subclass (NSKVONotifying_FBNavigationBar), the live instance on device.
     FBPAttachWordmarkGesture((UIView *)self);
+    UIView *surface = (UIView *)self;
+    if (surface.bounds.size.height >= 20 && surface.bounds.size.height <= 160)
+        LEMApplyGlassOption(surface, LEMGlassEnabled() && FBPEnabled(@"lemGlassHeader"), NO);
 }
 
 %end
@@ -1672,6 +1729,14 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
     FBPTraceFire("chrome.FBMovableNavigationBarView.layoutSubviews");
     %orig;
     FBPAttachWordmarkGesture(self);
+    // Avoid double glass if this view wraps FBNavigationBar.
+    UIView *surface = (UIView *)self;
+    UIView *nested = FBPFirstViewWhere(surface, 80, ^BOOL(UIView *v) {
+        return v != surface && [NSStringFromClass(v.class) containsString:@"FBNavigationBar"];
+    });
+    BOOL enabled = LEMGlassEnabled() && FBPEnabled(@"lemGlassHeader") && !nested &&
+                   surface.bounds.size.height >= 20 && surface.bounds.size.height <= 160;
+    LEMApplyGlassOption(surface, enabled, NO);
 }
 
 %end

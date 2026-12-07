@@ -1,4 +1,4 @@
-name: Build Tweak (.deb)
+name: Build Tweak (rootless .deb)
 
 # Verify the tweak compiles on every pull request and push to main by running
 # the project's own build.py.
@@ -18,7 +18,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/PULL_REQUEST_TEMPLATE.md"
   push:
-    branches: [main]
+    branches: [main, lem-glass2-profile-analyzer-beta]
     paths-ignore:
       - "**.md"
       - "LICENSE"
@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build tweak (.deb)
+    name: Build tweak (rootless .deb)
     # macOS so Theos uses Xcode's toolchain and iOS SDK directly — far more
     # reliable than a Linux cross-compiler + downloaded SDK.
     runs-on: macos-latest
@@ -51,15 +51,13 @@ jobs:
         run: git clone --quiet --recursive https://github.com/theos/theos.git "$THEOS"
 
       - name: Build
-        run: python3 build.py --no-ipa
+        run: python3 build.py --rootless --no-ipa
 
 
       - name: Upload built packages
         uses: actions/upload-artifact@v4
         with:
-          name: Facebook-Plus
-          path: |
-            packages/Facebook-Plus-v*.deb
-            packages/Facebook-Plus-v*.zip
+          name: Facebook-Plus-rootless
+          path: packages/Facebook-Plus-v*.deb
           if-no-files-found: error
           retention-days: 30
