@@ -1469,6 +1469,9 @@ static UIImage *LEMIconDecode(NSURL *url) {
 @property(nonatomic,strong) UISegmentedControl *colors;
 @property(nonatomic,strong) UISlider *sizeSlider;
 @property(nonatomic,strong) UILabel *sizeLabel;
+@property(nonatomic,strong) UITextField *decorationName;
+@property(nonatomic,strong) UISwitch *decorationEnabled;
+@property(nonatomic,strong) UIImageView *decorationSample;
 @end
 
 @implementation FBPLEMBadgePreviewController
@@ -1547,7 +1550,37 @@ static UIImage *LEMIconDecode(NSURL *url) {
     self.sizeSlider.value = MAX(12,MIN(20,[FBPPrefs.shared doubleForKey:@"lemOpticalBadgeSize"]));
     [self.sizeSlider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:self.sizeSlider];
+    [stack addArrangedSubview:[self label:@"Trang trí tên cục bộ (Beta)" size:17 bold:YES]];
+    UILabel *hint = [self label:@"Kim cương trang trí trên nhãn tên tương thích ở hồ sơ, bài viết và bình luận. Không phải tích xác minh. Nhập chính xác tên; tên trùng có thể cũng được nhận diện." size:13 bold:NO];
+    hint.textColor = UIColor.secondaryLabelColor;
+    [stack addArrangedSubview:hint];
+    self.decorationSample = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"diamond.fill"]];
+    self.decorationSample.contentMode = UIViewContentModeScaleAspectFit;
+    [self.decorationSample.heightAnchor constraintEqualToConstant:22].active = YES;
+    [stack addArrangedSubview:self.decorationSample];
+    self.decorationName = [[UITextField alloc] init];
+    self.decorationName.borderStyle = UITextBorderStyleRoundedRect;
+    self.decorationName.placeholder = @"Tên hiển thị chính xác";
+    self.decorationName.text = [FBPPrefs.shared stringForKey:@"lemOpticalDecorationName"];
+    [self.decorationName addTarget:self action:@selector(saveDecoration:) forControlEvents:UIControlEventEditingChanged];
+    [stack addArrangedSubview:self.decorationName];
+    UIStackView *row = [[UIStackView alloc] init];
+    row.alignment = UIStackViewAlignmentCenter;
+    [row addArrangedSubview:[self label:@"Hiện kim cương cạnh tên" size:16 bold:NO]];
+    [row addArrangedSubview:[[UIView alloc] init]];
+    self.decorationEnabled = [[UISwitch alloc] init];
+    self.decorationEnabled.on = FBPEnabled(@"lemOpticalDecorationEnabled");
+    [self.decorationEnabled addTarget:self action:@selector(saveDecoration:) forControlEvents:UIControlEventValueChanged];
+    [row addArrangedSubview:self.decorationEnabled];
+    [stack addArrangedSubview:row];
     [self refreshPreview];
+}
+- (void)saveDecoration:(id)sender {
+    (void)sender;
+    NSString *name = [self.decorationName.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (!name.length) [self.decorationEnabled setOn:NO animated:YES];
+    [FBPPrefs.shared setString:name forKey:@"lemOpticalDecorationName"];
+    [FBPPrefs.shared setBool:self.decorationEnabled.on forKey:@"lemOpticalDecorationEnabled"];
 }
 - (void)changed:(id)sender {
     (void)sender;
@@ -1563,6 +1596,7 @@ static UIImage *LEMIconDecode(NSURL *url) {
     ];
     NSInteger index = MAX(0,MIN(2,self.colors.selectedSegmentIndex));
     UIColor *color = colors[index];
+    self.decorationSample.tintColor = color;
     CGFloat size = roundf(self.sizeSlider.value);
     self.badgeWidth.constant = size;
     self.badgeHeight.constant = size;
