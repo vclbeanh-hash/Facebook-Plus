@@ -69,6 +69,21 @@ static void FBPAttachSettingsGesture(UIView *view) {
 static char kLEMGlassView;
 static char kLEMGlassTint;
 static char kLEMOriginalBackground;
+static char kLEMFullGlassLayer;
+static void LEMFullRemove(UIView *v);
+// Primary chrome always wins over the optional Full Glass decoration.
+static void LEMClearFullAround(UIView *surface) {
+    if (!surface) return;
+    for (UIView *v=surface;v;v=v.superview)
+        if (objc_getAssociatedObject(v,&kLEMFullGlassLayer)) LEMFullRemove(v);
+    NSMutableArray<UIView *> *q=[NSMutableArray arrayWithArray:surface.subviews];
+    for (NSUInteger i=0;i<q.count && i<300;i++) {
+        UIView *v=q[i];
+        if (objc_getAssociatedObject(v,&kLEMFullGlassLayer)) LEMFullRemove(v);
+        if (![v isKindOfClass:UIVisualEffectView.class]) [q addObjectsFromArray:v.subviews];
+    }
+}
+
 static BOOL LEMGlassEnabled(void) {
     return FBPEnabled(@"lemGlassEnabled") && !FBPEnabled(@"lemGraphicsSafeMode") &&
         !(FBPEnabled(@"lemThermalGuard") && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious) &&
@@ -264,6 +279,7 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
         return;
     }
     if (CGRectIsEmpty(bar.bounds)) return;
+    LEMClearFullAround(bar);
     // Small navigation surfaces use native glass; full comment sheets retain readable blur.
     BOOL optical = nativeTab || (CGRectGetHeight(bar.bounds) >= 20 && CGRectGetHeight(bar.bounds) <= 160);
     BOOL pure = FBPEnabled(@"lemPureGlass") && !optical;
@@ -449,6 +465,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
         return;
     }
 
+    LEMClearFullAround(capsule);
     SEL pillOnGlass = NSSelectorFromString(@"setUsesLiquidGlassBackground:");
     if ([bar respondsToSelector:pillOnGlass]) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, pillOnGlass, YES);
@@ -809,7 +826,6 @@ static void LEMScanReelsControls(UIViewController *vc) {
 // Never change a list model, content cell, text, hit testing or video surface.
 static char kLEMFullGlassViews;
 static char kLEMFullGlassTime;
-static char kLEMFullGlassLayer;
 static char kLEMFullGlassColor;
 static BOOL LEMFullScope(UIViewController *vc) {
     NSString *n=NSStringFromClass(vc.class).lowercaseString;
@@ -819,7 +835,7 @@ static BOOL LEMFullScope(UIViewController *vc) {
     return NO;
 }
 static BOOL LEMFullCandidate(UIView *v, UIView *root) {
-    if (!v.userInteractionEnabled || [v isKindOfClass:UIScrollView.class] ||
+    if (![v isKindOfClass:UIControl.class] || !v.userInteractionEnabled || [v isKindOfClass:UIScrollView.class] ||
         [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
         [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class] ||
         [v isKindOfClass:UIVisualEffectView.class]) return NO;
@@ -847,6 +863,44 @@ static void LEMFullRemove(UIView *v) {
         v.backgroundColor=old==NSNull.null ? nil : old;
     objc_setAssociatedObject(v,&kLEMFullGlassLayer,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(v,&kLEMFullGlassColor,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+// Reject a control if it is inside another glass host, or already draws
+// a native visual effect. Only ignore its own optional background.
+static BOOL LEMFullConflict(UIView *v, UIView *root) {
+    UIView *own=objc_getAssociatedObject(v,&kLEMFullGlassLayer);
+    for (UIView *p=v;p;p=p.superview) {
+        if (objc_getAssociatedObject(p,&kLEMGlassView) ||
+            objc_getAssociatedObject(p,&kLEMReelsGlass) ||
+            [objc_getAssociatedObject(p,@selector(lemGlassSurfaceMarker)) boolValue] ||
+            (p!=v && objc_getAssociatedObject(p,&kLEMFullGlassLayer)) ||
+            [p isKindOfClass:UIVisualEffectView.class] ||
+            LEMKnownHeader(p)) return YES;
+        NSString *cn=NSStringFromClass(p.class).lowercaseString;
+        if ([cn containsString:@"tabbar"] || [cn containsString:@"player"] ||
+            [cn containsString:@"navigationbar"]) return YES;
+        for (UIView *child in p.subviews) {
+            if (child==own || child.hidden || child.alpha<0.05) continue;
+            if ([child isKindOfClass:UIVisualEffectView.class]) {
+                CGRect f=[v convertRect:v.bounds toView:p];
+                CGRect g=[child convertRect:child.bounds toView:p];
+                CGRect overlap=CGRectIntersection(f,g);
+                if (!CGRectIsNull(overlap) && CGRectGetWidth(overlap)*CGRectGetHeight(overlap)>0.2*CGRectGetWidth(f)*CGRectGetHeight(f))
+                    return YES;
+            }
+        }
+        if (p==root) break;
+    }
+    NSMutableArray<UIView *> *q=[NSMutableArray arrayWithArray:v.subviews];
+    for (NSUInteger i=0;i<q.count && i<100;i++) {
+        UIView *child=q[i];
+        if (child==own || child.hidden || child.alpha<0.05) continue;
+        if ([child isKindOfClass:UIVisualEffectView.class] ||
+            objc_getAssociatedObject(child,&kLEMGlassView) ||
+            objc_getAssociatedObject(child,&kLEMReelsGlass) ||
+            objc_getAssociatedObject(child,&kLEMFullGlassLayer)) return YES;
+        [q addObjectsFromArray:child.subviews];
+    }
+    return NO;
 }
 static void LEMFullStyle(UIView *v) {
     UIVisualEffectView *g=objc_getAssociatedObject(v,&kLEMFullGlassLayer);
@@ -889,7 +943,7 @@ static void LEMFullScan(UIViewController *vc) {
         if (objc_getAssociatedObject(v,&kLEMGlassView) || objc_getAssociatedObject(v,&kLEMReelsGlass)) continue;
         CGRect f=[v convertRect:v.bounds toView:root];
         if (!CGRectIntersectsRect(root.bounds,f)) continue;
-        if (objc_getAssociatedObject(v,&kLEMFullGlassLayer) || LEMFullCandidate(v,root)) {
+        if ((objc_getAssociatedObject(v,&kLEMFullGlassLayer) || LEMFullCandidate(v,root)) && !LEMFullConflict(v,root)) {
             LEMFullStyle(v); [next addObject:v]; continue;
         }
         [q addObjectsFromArray:v.subviews];
@@ -912,7 +966,7 @@ static void LEMFullScan(UIViewController *vc) {
     if (!host.presentingViewController) return;
     UIView *surface = self.view;
     if (!surface || [surface isKindOfClass:UIScrollView.class]) return;
-    BOOL enabled = LEMGlassEnabled() && (FBPEnabled(@"lemGlassComments") || FBPEnabled(@"lemFullGlass"));
+    BOOL enabled = LEMGlassEnabled() && FBPEnabled(@"lemGlassComments");
     // Only the controller surface, not individual cells.
     LEMApplyGlassOption(surface, enabled, NO);
 }
