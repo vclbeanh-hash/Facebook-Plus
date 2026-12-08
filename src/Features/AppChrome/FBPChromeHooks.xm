@@ -569,7 +569,7 @@ static BOOL LEMKnownHeader(UIView *v) {
 static BOOL LEMTargetHeaderTitle(UIView *v) {
     NSString *title=[v isKindOfClass:UILabel.class] ? ((UILabel *)v).text : v.accessibilityLabel;
     NSString *t=LEMNormalizedName(title);
-    return [t isEqualToString:@"reels"] || [t isEqualToString:@"thông báo"] || [t isEqualToString:@"notifications"];
+    return [t isEqualToString:@"reels"] || [t isEqualToString:@"thông báo"] || [t isEqualToString:@"notifications"] || (FBPEnabled(@"lemFullGlass") && [@[@"bạn bè",@"friends",@"tìm kiếm",@"search",@"menu",@"trang cá nhân",@"profile",@"cài đặt",@"settings",@"video",@"nhóm",@"groups"] containsObject:t]);
 }
 static BOOL LEMCompactTopRow(UIView *v, UIView *root) {
     if (!v || v==root || [v isKindOfClass:UIScrollView.class] || v.hidden || v.alpha<0.1) return NO;
@@ -805,19 +805,114 @@ static void LEMScanReelsControls(UIViewController *vc) {
 %end
 %end
 
+// Full Glass beta: scope decoration to small, identifiable controls.
+// Never change a list model, content cell, text, hit testing or video surface.
+static char kLEMFullGlassViews;
+static char kLEMFullGlassTime;
+static char kLEMFullGlassLayer;
+static char kLEMFullGlassColor;
+static BOOL LEMFullScope(UIViewController *vc) {
+    NSString *n=NSStringFromClass(vc.class).lowercaseString;
+    if (![n hasPrefix:@"fb"] && ![n hasPrefix:@"bk"]) return NO;
+    for (NSString *key in @[@"bookmark",@"notification",@"profile",@"friend",@"search",@"comment",@"composer",@"setting",@"menu",@"sheet"])
+        if ([n containsString:key]) return YES;
+    return NO;
+}
+static BOOL LEMFullCandidate(UIView *v, UIView *root) {
+    if (!v.userInteractionEnabled || [v isKindOfClass:UIScrollView.class] ||
+        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
+        [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class] ||
+        [v isKindOfClass:UIVisualEffectView.class]) return NO;
+    NSString *cn=NSStringFromClass(v.class).lowercaseString;
+    if ([cn containsString:@"cell"] || [cn containsString:@"player"] || [cn containsString:@"tabbar"]) return NO;
+    if (![v isKindOfClass:UIButton.class] &&
+        !(v.isAccessibilityElement && (v.accessibilityTraits & UIAccessibilityTraitButton))) return NO;
+    CGRect f=[v convertRect:v.bounds toView:root];
+    if (!CGRectIntersectsRect(root.bounds,f) || f.size.height<32 || f.size.height>80 ||
+        f.size.width<42 || f.size.width>root.bounds.size.width-8) return NO;
+    // Only existing rounded neutral fills; preserve blue and destructive actions.
+    UIColor *c=[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection];
+    CGFloat red=0,green=0,blue=0,alpha=0;
+    if (![c getRed:&red green:&green blue:&blue alpha:&alpha] || alpha<0.3 ||
+        MAX(red,MAX(green,blue))-MIN(red,MIN(green,blue))>0.12 ||
+        v.layer.cornerRadius<6) return NO;
+    return YES;
+}
+static void LEMFullRemove(UIView *v) {
+    UIVisualEffectView *g=objc_getAssociatedObject(v,&kLEMFullGlassLayer);
+    if (!g) return;
+    [g removeFromSuperview];
+    id old=objc_getAssociatedObject(v,&kLEMFullGlassColor);
+    if ([v.backgroundColor isEqual:UIColor.clearColor])
+        v.backgroundColor=old==NSNull.null ? nil : old;
+    objc_setAssociatedObject(v,&kLEMFullGlassLayer,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(v,&kLEMFullGlassColor,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void LEMFullStyle(UIView *v) {
+    UIVisualEffectView *g=objc_getAssociatedObject(v,&kLEMFullGlassLayer);
+    if (!g) {
+        objc_setAssociatedObject(v,&kLEMFullGlassColor,v.backgroundColor ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        g=[[UIVisualEffectView alloc] initWithEffect:LEMTabEffect(NO)];
+        g.userInteractionEnabled=NO;
+        g.accessibilityElementsHidden=YES;
+        g.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        g.clipsToBounds=YES;
+        g.layer.cornerCurve=kCACornerCurveContinuous;
+        [v insertSubview:g atIndex:0];
+        objc_setAssociatedObject(v,&kLEMFullGlassLayer,g,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        v.backgroundColor=UIColor.clearColor;
+    }
+    if (!CGRectEqualToRect(g.frame,v.bounds)) g.frame=v.bounds;
+    g.layer.cornerRadius=MIN(v.layer.cornerRadius,v.bounds.size.height/2);
+    UIColor *base=v.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark ? UIColor.blackColor : UIColor.whiteColor;
+    g.contentView.backgroundColor=[base colorWithAlphaComponent:0.20];
+}
+static void LEMFullScan(UIViewController *vc) {
+    if (!NSThread.isMainThread) return;
+    NSHashTable<UIView *> *old=objc_getAssociatedObject(vc,&kLEMFullGlassViews);
+    if (!LEMFullScope(vc)) return;
+    UIView *root=vc.viewIfLoaded;
+    if (!root.window || !LEMGlassEnabled() || !FBPEnabled(@"lemFullGlass")) {
+        for (UIView *v in old.allObjects) LEMFullRemove(v);
+        objc_setAssociatedObject(vc,&kLEMFullGlassViews,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    NSNumber *last=objc_getAssociatedObject(vc,&kLEMFullGlassTime);
+    if (last && now-last.doubleValue<0.6) return;
+    objc_setAssociatedObject(vc,&kLEMFullGlassTime,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSHashTable<UIView *> *next=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<UIView *> *q=[NSMutableArray arrayWithArray:root.subviews];
+    for (NSUInteger i=0;i<q.count && i<360 && next.count<12;i++) {
+        UIView *v=q[i];
+        if (v.hidden || v.alpha<0.1 || [v isKindOfClass:UIVisualEffectView.class]) continue;
+        if (objc_getAssociatedObject(v,&kLEMGlassView) || objc_getAssociatedObject(v,&kLEMReelsGlass)) continue;
+        CGRect f=[v convertRect:v.bounds toView:root];
+        if (!CGRectIntersectsRect(root.bounds,f)) continue;
+        if (objc_getAssociatedObject(v,&kLEMFullGlassLayer) || LEMFullCandidate(v,root)) {
+            LEMFullStyle(v); [next addObject:v]; continue;
+        }
+        [q addObjectsFromArray:v.subviews];
+    }
+    for (UIView *v in old.allObjects) if (![next containsObject:v]) LEMFullRemove(v);
+    if (next.count!=old.count) FBPTraceLine(@"[LEM Full Glass] %@ controls=%lu",NSStringFromClass(vc.class),(unsigned long)next.count);
+    objc_setAssociatedObject(vc,&kLEMFullGlassViews,next,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 %group LEMCommentGlass
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!self.isViewLoaded || !self.view.window) return;
     LEMApplyScreenHeader(self);
+    LEMFullScan(self);
     NSString *name = NSStringFromClass(self.class).lowercaseString;
     if (![name hasPrefix:@"fb"] || ![name containsString:@"comment"]) return;
     UIViewController *host = self.navigationController ?: self;
     if (!host.presentingViewController) return;
     UIView *surface = self.view;
     if (!surface || [surface isKindOfClass:UIScrollView.class]) return;
-    BOOL enabled = LEMGlassEnabled() && FBPEnabled(@"lemGlassComments");
+    BOOL enabled = LEMGlassEnabled() && (FBPEnabled(@"lemGlassComments") || FBPEnabled(@"lemFullGlass"));
     // Only the controller surface, not individual cells.
     LEMApplyGlassOption(surface, enabled, NO);
 }
