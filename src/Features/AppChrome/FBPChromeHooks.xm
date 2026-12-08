@@ -604,6 +604,178 @@ static void LEMApplyScreenHeader(UIViewController *vc) {
     objc_setAssociatedObject(vc,&kLEMScreenHeader,candidate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// Reels controls: decorate only existing controls in the real player.
+// No new playback targets, no synthetic seek, no change to native visibility.
+static char kLEMReelsGlass;
+static char kLEMReelsOldBackground;
+static char kLEMReelsStyle;
+static char kLEMReelsTracked;
+static char kLEMReelsLogged;
+static NSInteger LEMReelsControlKind(UIView *v) {
+    if ([v isKindOfClass:UISlider.class]) return 2;
+    if (![v isKindOfClass:UIControl.class] &&
+        !(v.accessibilityTraits & UIAccessibilityTraitButton)) return 0;
+    NSString *label=LEMNormalizedName(v.accessibilityLabel);
+    NSString *ident=LEMNormalizedName(v.accessibilityIdentifier);
+    NSString *cn=NSStringFromClass(v.class).lowercaseString;
+    if ([v isKindOfClass:UIButton.class] && !label.length)
+        label=LEMNormalizedName(((UIButton *)v).currentTitle);
+    NSArray<NSString *> *exact=@[@"play",@"pause",@"play video",@"pause video",@"phát",@"tạm dừng",
+        @"phát video",@"tạm dừng video",@"phát/tạm dừng",@"play/pause",
+        @"rewind 5 seconds",@"forward 5 seconds",@"skip forward 5 seconds",@"skip back 5 seconds",
+        @"tua lùi 5 giây",@"tua tới 5 giây",@"tua tiến 5 giây",@"lùi 5 giây",@"tiến 5 giây"];
+    if ([exact containsObject:label]) return 1;
+    for (NSString *token in @[@"playpause",@"play_pause",@"playbutton",@"pausebutton",
+                               @"seekforward",@"seekbackward",@"skipforward",@"skipbackward",
+                               @"rewindbutton",@"fastforwardbutton"]) {
+        if ([ident containsString:token] || [cn containsString:token]) return 1;
+    }
+    return 0;
+}
+@interface LEMReelsGlassTouch : NSObject
++ (instancetype)shared;
+- (void)pressed:(UIControl *)sender;
+@end
+@implementation LEMReelsGlassTouch
++ (instancetype)shared {
+    static LEMReelsGlassTouch *target;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ target=[LEMReelsGlassTouch new]; });
+    return target;
+}
+- (void)pressed:(UIControl *)sender {
+    if (!LEMGlassEnabled() || !FBPEnabled(@"lemGlassReelsControls") ||
+        !FBPEnabled(@"lemGlassElastic") || UIAccessibilityIsReduceMotionEnabled()) return;
+    UIVisualEffectView *glass=objc_getAssociatedObject(sender,&kLEMReelsGlass);
+    if (!glass || !glass.superview) return;
+    LEMOpticalPulse(glass);
+    CAKeyframeAnimation *bounce=[CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    bounce.values=@[@1,@0.92,@1.035,@1];
+    bounce.keyTimes=@[@0,@0.23,@0.64,@1];
+    bounce.duration=0.32;
+    bounce.timingFunctions=@[
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    [glass.layer addAnimation:bounce forKey:@"lem.reels.touch"];
+}
+@end
+static void LEMRemoveReelsGlass(UIView *control) {
+    UIVisualEffectView *glass=objc_getAssociatedObject(control,&kLEMReelsGlass);
+    if (!glass) return;
+    [glass removeFromSuperview];
+    id old=objc_getAssociatedObject(control,&kLEMReelsOldBackground);
+    if (old && control.backgroundColor==UIColor.clearColor)
+        control.backgroundColor=old==NSNull.null ? nil : old;
+    if ([control isKindOfClass:UIControl.class])
+        [(UIControl *)control removeTarget:[LEMReelsGlassTouch shared] action:@selector(pressed:) forControlEvents:UIControlEventTouchDown];
+    objc_setAssociatedObject(control,&kLEMReelsGlass,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(control,&kLEMReelsOldBackground,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(control,&kLEMReelsStyle,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void LEMStyleReelsControl(UIView *control, NSInteger kind) {
+    UIVisualEffectView *glass=objc_getAssociatedObject(control,&kLEMReelsGlass);
+    BOOL pure=FBPEnabled(@"lemPureGlass");
+    if (!glass) {
+        glass=[[UIVisualEffectView alloc] initWithEffect:LEMTabEffect(pure)];
+        glass.userInteractionEnabled=NO;
+        glass.accessibilityElementsHidden=YES;
+        glass.clipsToBounds=YES;
+        glass.layer.cornerCurve=kCACornerCurveContinuous;
+        [control insertSubview:glass atIndex:0];
+        objc_setAssociatedObject(control,&kLEMReelsGlass,glass,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(control,&kLEMReelsStyle,@(pure),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (kind==1) {
+            objc_setAssociatedObject(control,&kLEMReelsOldBackground,control.backgroundColor ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            control.backgroundColor=UIColor.clearColor;
+        }
+        if ([control isKindOfClass:UIControl.class])
+            [(UIControl *)control addTarget:[LEMReelsGlassTouch shared] action:@selector(pressed:) forControlEvents:UIControlEventTouchDown];
+    }
+    if ([objc_getAssociatedObject(control,&kLEMReelsStyle) boolValue]!=pure) {
+        glass.effect=LEMTabEffect(pure);
+        objc_setAssociatedObject(control,&kLEMReelsStyle,@(pure),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect frame=control.bounds;
+    if (kind==2) {
+        // Use the native seek slider's real track geometry, never its value.
+        UISlider *slider=(UISlider *)control;
+        CGRect track=[slider trackRectForBounds:slider.bounds];
+        if (CGRectIsEmpty(track)) track=CGRectInset(control.bounds,2,0);
+        frame=CGRectMake(CGRectGetMinX(track),CGRectGetMidY(track)-5,CGRectGetWidth(track),10);
+        glass.autoresizingMask=UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    } else {
+        // Native hit target stays intact; only the owned background becomes round.
+        CGFloat diameter=MIN(CGRectGetWidth(frame),CGRectGetHeight(frame));
+        frame=CGRectMake(CGRectGetMidX(frame)-diameter/2,CGRectGetMidY(frame)-diameter/2,diameter,diameter);
+        glass.autoresizingMask=UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    }
+    if (!CGRectEqualToRect(glass.frame,frame)) glass.frame=frame;
+    glass.layer.cornerRadius=CGRectGetHeight(frame)/2;
+    glass.contentView.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:pure ? 0.10 : 0.20];
+    LEMOpticalRimUpdate(glass);
+}
+static void LEMScanReelsControls(UIViewController *vc) {
+    if (!NSThread.isMainThread) return;
+    Class player=NSClassFromString(@"FBVideoHomeUnifiedPlayerViewController");
+    if (!player || ![vc isKindOfClass:player]) return;
+    NSHashTable<UIView *> *previous=objc_getAssociatedObject(vc,&kLEMReelsTracked);
+    UIView *root=vc.viewIfLoaded;
+    if (!root || !root.window || !LEMGlassEnabled() || !FBPEnabled(@"lemGlassReelsControls")) {
+        for (UIView *v in previous.allObjects) LEMRemoveReelsGlass(v);
+        objc_setAssociatedObject(vc,&kLEMReelsTracked,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    NSHashTable<UIView *> *current=[NSHashTable weakObjectsHashTable];
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithArray:root.subviews];
+    NSUInteger buttons=0,sliders=0;
+    for (NSUInteger i=0;i<queue.count && i<700 && buttons+sliders<8;i++) {
+        UIView *v=queue[i];
+        if (v.hidden || v.alpha<0.05 || [v isKindOfClass:UIVisualEffectView.class]) continue;
+        CGRect f=[v convertRect:v.bounds toView:root];
+        if (!CGRectIntersectsRect(root.bounds,f)) continue;
+        NSInteger kind=LEMReelsControlKind(v);
+        if (kind==1) {
+            CGFloat x=CGRectGetMidX(f)/MAX(1,CGRectGetWidth(root.bounds));
+            CGFloat y=CGRectGetMidY(f)/MAX(1,CGRectGetHeight(root.bounds));
+            if (f.size.width>=28 && f.size.width<=110 && f.size.height>=28 && f.size.height<=110 &&
+                x>=0.13 && x<=0.82 && y>=0.22 && y<=0.76) {
+                LEMStyleReelsControl(v,kind); [current addObject:v]; buttons++; continue;
+            }
+        } else if (kind==2 && f.size.width>=CGRectGetWidth(root.bounds)*0.45 && f.size.height<=65 &&
+                   CGRectGetMidY(f)>=CGRectGetHeight(root.bounds)*0.60) {
+            LEMStyleReelsControl(v,kind); [current addObject:v]; sliders++; continue;
+        }
+        [queue addObjectsFromArray:v.subviews];
+    }
+    for (UIView *v in previous.allObjects) if (![current containsObject:v]) LEMRemoveReelsGlass(v);
+    objc_setAssociatedObject(vc,&kLEMReelsTracked,current,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Log only counts (not titles, video identifiers or account data).
+    NSString *signature=[NSString stringWithFormat:@"%lu/%lu",(unsigned long)buttons,(unsigned long)sliders];
+    if (![signature isEqualToString:objc_getAssociatedObject(vc,&kLEMReelsLogged)]) {
+        objc_setAssociatedObject(vc,&kLEMReelsLogged,signature,OBJC_ASSOCIATION_COPY_NONATOMIC);
+        FBPTraceLine(@"[LEM Glass] Reels controls=%lu sliders=%lu",(unsigned long)buttons,(unsigned long)sliders);
+    }
+}
+%group LEMReelsGlassControls
+%hook FBVideoHomeUnifiedPlayerViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    LEMScanReelsControls((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    LEMScanReelsControls((UIViewController *)self);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    NSHashTable<UIView *> *previous=objc_getAssociatedObject(self,&kLEMReelsTracked);
+    for (UIView *v in previous.allObjects) LEMRemoveReelsGlass(v);
+    objc_setAssociatedObject(self,&kLEMReelsTracked,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+%end
+%end
+
 %group LEMCommentGlass
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
@@ -1361,6 +1533,9 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 void FBPInitChromeHooks(void) {
     LEMStartThemeMaintenance();
     FBP_ONCE(gLEMCommentGlass) { %init(LEMCommentGlass); }
+    if (objc_getClass("FBVideoHomeUnifiedPlayerViewController")) {
+        FBP_ONCE(gLEMReelsGlassControls) { %init(LEMReelsGlassControls); }
+    }
     if (objc_getClass("FBTabBarContainerView") ||
         objc_getClass("FBTabBarItemDefaultView")) {
         FBP_ONCE(gTabBar) { %init(FBPTabBar); }
