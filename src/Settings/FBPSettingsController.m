@@ -1037,28 +1037,6 @@ static UIImage *LEMIconRead(NSString *identifier) {
     NSURL *url = LEMIconURL(identifier);
     return url ? [[UIImage imageWithContentsOfFile:url.path] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] : nil;
 }
-static NSString *LEMIconSave(UIImage *image) {
-    NSData *png = image ? UIImagePNGRepresentation(image) : nil;
-    if (!png.length) return nil;
-    NSString *identifier = NSUUID.UUID.UUIDString;
-    NSURL *url = LEMIconURL(identifier);
-    return url && [png writeToURL:url options:NSDataWritingAtomic error:NULL] ? identifier : nil;
-}
-static UIImage *LEMIconDecode(NSURL *url) {
-    if (!url) return nil;
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
-    if (!source) return nil;
-    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@256,
-        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES};
-    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)options);
-    CFRelease(source);
-    if (!thumbnail) return nil;
-    UIImage *image = [UIImage imageWithCGImage:thumbnail];
-    CGImageRelease(thumbnail);
-    return image;
-}
-
 @interface FBPLEMIconLibraryController : UITableViewController
 @property(nonatomic,strong) NSMutableArray<NSString *> *identifiers;
 @property(nonatomic,copy) void (^onSelect)(NSString *);
