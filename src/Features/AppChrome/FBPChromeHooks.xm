@@ -953,6 +953,97 @@ static void LEMFullScan(UIViewController *vc) {
     objc_setAssociatedObject(vc,&kLEMFullGlassViews,next,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// Optional local name ornament. It is intentionally an unsealed blue check,
+// not the Meta verification seal. No native text, account state or model is edited.
+static char kLEMLocalCheckView;
+static BOOL LEMLocalNameContext(UIView *v) {
+    for (UIView *p=v;p;p=p.superview) {
+        NSString *cn=NSStringFromClass(p.class).lowercaseString;
+        if ([cn hasPrefix:@"fbp"] || [cn containsString:@"setting"] ||
+            [cn containsString:@"composer"] || [cn containsString:@"search"]) return NO;
+        if ([cn containsString:@"feed"] || [cn containsString:@"comment"] ||
+            [cn containsString:@"profile"] || [cn containsString:@"storyheader"]) return YES;
+    }
+    return NO;
+}
+static void LEMRemoveLocalCheck(UIView *v) {
+    UIImageView *mark=objc_getAssociatedObject(v,&kLEMLocalCheckView);
+    if (mark) [mark removeFromSuperview];
+    objc_setAssociatedObject(v,&kLEMLocalCheckView,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void LEMLayoutLocalCheck(UIView *v, NSString *text, CGRect glyphRect, CGFloat fontSize) {
+    if (!NSThread.isMainThread) return;
+    NSString *target=[FBPPrefs.shared stringForKey:@"lemLocalCheckName"];
+    if (!FBPEnabled(@"lemLocalCheck") || FBPEnabled(@"lemGraphicsSafeMode") ||
+        !v.window || v.hidden || v.alpha<0.1 || !target.length ||
+        ![target isEqualToString:text] || !LEMLocalNameContext(v) ||
+        CGRectIsEmpty(glyphRect) || CGRectGetHeight(glyphRect)>fontSize*1.6) {
+        LEMRemoveLocalCheck(v); return;
+    }
+    UIView *host=v.superview;
+    if (!host) { LEMRemoveLocalCheck(v); return; }
+    CGRect f=[v convertRect:glyphRect toView:host];
+    CGFloat size=MAX(10,MIN(15,fontSize*0.90));
+    CGRect markFrame=CGRectMake(CGRectGetMaxX(f)+3,CGRectGetMidY(f)-size/2,size,size);
+    UIImageView *mark=objc_getAssociatedObject(v,&kLEMLocalCheckView);
+    if (!CGRectContainsRect(host.bounds,markFrame)) { LEMRemoveLocalCheck(v); return; }
+    for (UIView *sibling in host.subviews) {
+        if (sibling==v || sibling==mark || sibling.hidden || sibling.alpha<0.1) continue;
+        if (CGRectIntersectsRect(CGRectInset(sibling.frame,0.5,0.5),markFrame)) {
+            LEMRemoveLocalCheck(v); return;
+        }
+    }
+    if (!mark) {
+        UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightSemibold];
+        UIImage *image=[UIImage systemImageNamed:@"checkmark" withConfiguration:config];
+        if (!image) return;
+        mark=[[UIImageView alloc] initWithImage:image];
+        mark.tintColor=[UIColor colorWithRed:0.10 green:0.52 blue:0.98 alpha:1];
+        mark.contentMode=UIViewContentModeScaleAspectFit;
+        mark.userInteractionEnabled=NO;
+        mark.isAccessibilityElement=NO;
+        objc_setAssociatedObject(v,&kLEMLocalCheckView,mark,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (mark.superview!=host) { [mark removeFromSuperview]; [host addSubview:mark]; }
+    if (!CGRectEqualToRect(mark.frame,markFrame)) mark.frame=markFrame;
+}
+%group LEMLocalCheckHooks
+%hook UILabel
+- (void)layoutSubviews {
+    %orig;
+    if (!FBPEnabled(@"lemLocalCheck") && !objc_getAssociatedObject(self,&kLEMLocalCheckView)) return;
+    if (self.numberOfLines!=1) { LEMRemoveLocalCheck(self); return; }
+    CGRect textRect=[self textRectForBounds:self.bounds limitedToNumberOfLines:1];
+    LEMLayoutLocalCheck(self,self.text ?: self.attributedText.string,textRect,self.font.pointSize);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (!self.window) LEMRemoveLocalCheck(self);
+}
+%end
+%hook UITextView
+- (void)layoutSubviews {
+    %orig;
+    if (!FBPEnabled(@"lemLocalCheck") && !objc_getAssociatedObject(self,&kLEMLocalCheckView)) return;
+    if (self.editable || self.selectable || !self.text.length ||
+        ![[FBPPrefs.shared stringForKey:@"lemLocalCheckName"] isEqualToString:self.text]) {
+        LEMRemoveLocalCheck(self); return;
+    }
+    // TextKit geometry for non-editable name views only.
+    NSLayoutManager *lm=self.layoutManager;
+    NSRange range=[lm glyphRangeForTextContainer:self.textContainer];
+    CGRect f=[lm boundingRectForGlyphRange:range inTextContainer:self.textContainer];
+    f.origin.x+=self.textContainerInset.left;
+    f.origin.y+=self.textContainerInset.top;
+    LEMLayoutLocalCheck(self,self.text,f,self.font ? self.font.pointSize : 14);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (!self.window) LEMRemoveLocalCheck(self);
+}
+%end
+%end
+
 %group LEMCommentGlass
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
@@ -1711,6 +1802,7 @@ static void FBPAttachWordmarkGesture(UIView *bar) {
 void FBPInitChromeHooks(void) {
     LEMStartThemeMaintenance();
     FBP_ONCE(gLEMCommentGlass) { %init(LEMCommentGlass); }
+    FBP_ONCE(gLEMLocalCheckHooks) { %init(LEMLocalCheckHooks); }
     if (objc_getClass("FBVideoHomeUnifiedPlayerViewController")) {
         FBP_ONCE(gLEMReelsGlassControls) { %init(LEMReelsGlassControls); }
     }
