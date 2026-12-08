@@ -1077,7 +1077,7 @@ static void LEMRefreshOpticalNames(UIWindow *window) {
         (FBPEnabled(@"lemThermalGuard") && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious)) {
         LEMClearOpticalNames(window); return;
     }
-    NSMutableArray<UIImageView *> *pool = objc_getAssociatedObject(window,&kLEMOpticalNamePool);
+    NSMutableArray<UIView *> *pool = objc_getAssociatedObject(window,&kLEMOpticalNamePool);
     if (!pool) {
         pool = [NSMutableArray array];
         objc_setAssociatedObject(window,&kLEMOpticalNamePool,pool,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1128,7 +1128,7 @@ static void LEMRefreshOpticalNames(UIWindow *window) {
         }
         if (occupied) continue;
         UIImageView *badge;
-        if (used<pool.count) badge=pool[used];
+        if (used<pool.count) badge=(UIImageView *)pool[used];
         else {
             badge=[[UIImageView alloc] init];
             badge.userInteractionEnabled=NO;
