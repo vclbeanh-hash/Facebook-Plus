@@ -905,6 +905,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPSwitchRow(@"lemGlassHeader", @"Kính thanh tiêu đề", nil, @"rectangle.topthird.inset.filled"),
                 FBPSwitchRow(@"lemGlassSecondaryHeaders", @"Kính Reels & Thông báo", @"Thử nghiệm trên thanh tiêu đề tương thích", @"rectangle.topthird.inset.filled"),
                 FBPSwitchRow(@"lemGlassReelsControls", @"Kính nút phát & tua Reels", @"Giữ điều khiển video gốc, thêm kính và phản sáng khi chạm", @"play.circle"),
+                FBPSwitchRow(@"lemFullGlass", @"Full Liquid Glass (Beta)", @"Mở rộng kính cho nút, menu và bảng bình luận tương thích", @"square.stack.3d.up"),
                 FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
                 FBPSwitchRow(@"lemGlassElastic", @"Đàn hồi", nil, @"waveform.path"),
                 FBPSwitchRow(@"lemGlassAutoCompact", @"Thu gọn kính theo cuộn", nil, @"arrow.down.right.and.arrow.up.left"),
