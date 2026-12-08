@@ -44,6 +44,9 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         // Retire the legacy live name-decoration controls in the preview-only edition.
         [_defaults setBool:NO forKey:@"lemProfileDecorationEnabled"];
         [_defaults setBool:NO forKey:@"lemBadgeEverywhere"];
+        [_defaults setBool:NO forKey:@"lemOpticalDecorationEnabled"];
+        [_defaults setString:@"" forKey:@"lemBadgeEmoji"];
+        [_defaults setString:@"" forKey:@"lemBadgePreviewImage"];
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
@@ -119,6 +122,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemGlassElastic": @YES,
         @"lemGlassAutoCompact": @YES,
         @"lemGlassHeader": @YES,
+        @"lemGlassSecondaryHeaders": @YES,
         @"lemOpticalHighlights": @YES,
         @"lemGraphicsSafeMode": @NO,
         @"lemThermalGuard": @YES,
