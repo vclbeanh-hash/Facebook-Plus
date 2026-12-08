@@ -124,6 +124,7 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemGlassHeader": @YES,
         @"lemGlassSecondaryHeaders": @YES,
         @"lemGlassReelsControls": @YES,
+        @"lemFullGlass": @NO,
         @"lemOpticalHighlights": @YES,
         @"lemGraphicsSafeMode": @NO,
         @"lemThermalGuard": @YES,
