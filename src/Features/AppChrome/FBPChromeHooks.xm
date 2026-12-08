@@ -266,9 +266,9 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     if (CGRectIsEmpty(bar.bounds)) return;
     // Small navigation surfaces use native glass; full comment sheets retain readable blur.
     BOOL optical = nativeTab || (CGRectGetHeight(bar.bounds) >= 20 && CGRectGetHeight(bar.bounds) <= 160);
+    BOOL pure = FBPEnabled(@"lemPureGlass") && !optical;
     if (!glass) {
         objc_setAssociatedObject(bar, &kLEMOriginalBackground, bar.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        BOOL pure = FBPEnabled(@"lemPureGlass");
         glass = [[UIVisualEffectView alloc] initWithEffect:optical ? LEMTabEffect(pure) :
                  [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -291,21 +291,40 @@ static void LEMApplyGlassOption(UIView *bar, BOOL enabled, BOOL nativeTab) {
     glass.layer.cornerCurve = kCACornerCurveContinuous;
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
     BOOL dark = bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    BOOL pure = FBPEnabled(@"lemPureGlass");
     if (optical && [objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
         glass.effect = LEMTabEffect(pure);
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     tint.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
-        (LEMStudioThemeEnabled() ? 0.24 : (pure && nativeTab ? 0.15 : 0.45))];
+        (LEMStudioThemeEnabled() ? 0.24 : 0.40) + (nativeTab ? 0.16 : 0.06)];
     LEMChristmasGlass(glass,nativeTab);
     if (optical) LEMOpticalRimUpdate(glass);
     if (nativeTab) LEMRegisterTabGlass(glass);
 }
-static void LEMApplyGlass(UIView *bar) {
-    LEMApplyGlassOption(bar, LEMGlassEnabled(), YES);
+// One material per tab hierarchy: floating capsule wins over a native or
+// classic wrapper. Do not remove Facebook's own selection indicator.
+static BOOL LEMContainsTabClass(UIView *root, NSString *name) {
+    NSMutableArray<UIView *> *q=[NSMutableArray arrayWithArray:root.subviews];
+    for (NSUInteger i=0;i<q.count && i<100;i++) {
+        UIView *v=q[i];
+        if ([NSStringFromClass(v.class) containsString:name]) return YES;
+        if (![v isKindOfClass:UIVisualEffectView.class]) [q addObjectsFromArray:v.subviews];
+    }
+    return NO;
 }
+static BOOL LEMTabAncestor(UIView *bar, NSString *name) {
+    for (UIView *v=bar.superview;v;v=v.superview)
+        if ([NSStringFromClass(v.class) containsString:name]) return YES;
+    return NO;
+}
+static void LEMApplyGlass(UIView *bar) {
+    BOOL floating=LEMTabAncestor(bar,@"FBFloatingTabBar") || LEMContainsTabClass(bar,@"FBFloatingTabBar");
+    BOOL native=[NSStringFromClass(bar.class) containsString:@"FBNativeTabBar"];
+    BOOL covered=!native && (LEMTabAncestor(bar,@"FBNativeTabBar") || LEMContainsTabClass(bar,@"FBNativeTabBar"));
+    LEMApplyGlassOption(bar, LEMGlassEnabled() && !floating && !covered, YES);
+}
+
 
 // Hide only identifiable optional tab controls, not arbitrary children or
 // primary navigation. Keep selection visible and restore our own changes.
@@ -400,6 +419,9 @@ static char kLEMSavedInnerFill;
 static void FBPApplyTabBarGlass(UIView *bar) {
     UIView *capsule = bar.superview;
     if (!capsule) return;
+    // Clear only our generic glass before painting the floating capsule.
+    LEMApplyGlassOption(capsule,NO,YES);
+    LEMApplyGlassOption(bar,NO,YES);
     Class glassClass = NSClassFromString(@"UIGlassEffect");
     if (!glassClass) {
         LEMApplyGlass(capsule);
@@ -433,7 +455,7 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     }
 
     if (!glass) {
-        BOOL pure = FBPEnabled(@"lemPureGlass");
+        BOOL pure = NO; // regular native material improves icon contrast
         UIVisualEffect *effect = LEMTabEffect(pure);
         if (![effect isKindOfClass:UIVisualEffect.class]) return;
         objc_setAssociatedObject(capsule, kFBPSavedBarFill,
@@ -459,16 +481,23 @@ static void FBPApplyTabBarGlass(UIView *bar) {
     capsule.layer.borderWidth = 0.0;
     CGFloat transparency = MAX(0.0, MIN(1.0, [FBPPrefs.shared doubleForKey:@"lemGlassTransparency"]));
     BOOL dark = capsule.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    BOOL pure = FBPEnabled(@"lemPureGlass");
+    BOOL pure = NO;
     if ([objc_getAssociatedObject(glass, &kLEMEffectStyle) boolValue] != pure) {
         glass.effect = LEMTabEffect(pure);
         objc_setAssociatedObject(glass, &kLEMEffectStyle, @(pure), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIColor *baseColor = LEMStudioThemeEnabled() ? LEMStudioColor() : (dark ? UIColor.blackColor : UIColor.whiteColor);
     glass.contentView.backgroundColor = [baseColor colorWithAlphaComponent:(1.0 - transparency) *
-        (LEMStudioThemeEnabled() ? 0.24 : (pure ? 0.12 : 0.45))];
+        (LEMStudioThemeEnabled() ? 0.24 : 0.40) + 0.16];
+    glass.clipsToBounds=YES;
+    glass.layer.cornerRadius=MIN(CGRectGetHeight(glass.bounds)/2,MAX(0,capsule.layer.cornerRadius));
+    glass.layer.cornerCurve=kCACornerCurveContinuous;
     LEMChristmasGlass(glass,YES);
-    LEMOpticalRimUpdate(glass);
+    // UIGlassEffect already draws a native edge. Avoid a second rim.
+    CAGradientLayer *rim=objc_getAssociatedObject(glass,&kLEMOpticalRim);
+    [rim removeFromSuperlayer];
+    objc_setAssociatedObject(glass,&kLEMOpticalRim,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(glass,&kLEMOpticalGeometry,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     LEMRegisterTabGlass(glass);
 }
 
