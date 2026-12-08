@@ -41,6 +41,12 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
             [_defaults setBool:NO forKey:key];
         }
         [_defaults setDouble:0 forKey:@"lemStudioMotion"];
+        // Retire the legacy live name-decoration controls in the preview-only edition.
+        [_defaults setBool:NO forKey:@"lemProfileDecorationEnabled"];
+        [_defaults setBool:NO forKey:@"lemBadgeEverywhere"];
+        [_defaults setBool:NO forKey:@"lemOpticalDecorationEnabled"];
+        [_defaults removeObjectForKey:@"lemBadgeEmoji"];
+        [_defaults removeObjectForKey:@"lemBadgePreviewImage"];
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
@@ -116,6 +122,9 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemGlassElastic": @YES,
         @"lemGlassAutoCompact": @YES,
         @"lemGlassHeader": @YES,
+        @"lemGlassSecondaryHeaders": @YES,
+        @"lemGlassReelsControls": @YES,
+        @"lemOpticalHighlights": @YES,
         @"lemGraphicsSafeMode": @NO,
         @"lemThermalGuard": @YES,
         @"lemAnalyzerSnapshotsV1": @"",
@@ -144,6 +153,10 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         @"lemStudioSpeed": @1.0,
         @"lemStudioRotate": @NO,
         @"lemStudioSequence": @"🐰 🌸 🦋 💖",
+        @"lemOpticalBadgeColor": @0,
+        @"lemOpticalBadgeSize": @16,
+        @"lemOpticalDecorationEnabled": @NO,
+        @"lemOpticalDecorationName": @"",
         @"lemBadgePreviewIndex": @0,
         @"lemBadgePreviewPalette": @0,
         @"lemBadgePreviewSize" : @19,
