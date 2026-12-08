@@ -45,8 +45,8 @@ static NSString *const kSuiteName = @"com.shajon.fbplus";
         [_defaults setBool:NO forKey:@"lemProfileDecorationEnabled"];
         [_defaults setBool:NO forKey:@"lemBadgeEverywhere"];
         [_defaults setBool:NO forKey:@"lemOpticalDecorationEnabled"];
-        [_defaults setString:@"" forKey:@"lemBadgeEmoji"];
-        [_defaults setString:@"" forKey:@"lemBadgePreviewImage"];
+        [_defaults removeObjectForKey:@"lemBadgeEmoji"];
+        [_defaults removeObjectForKey:@"lemBadgePreviewImage"];
         [_defaults registerDefaults:[self.class defaultValues]];
     }
     return self;
