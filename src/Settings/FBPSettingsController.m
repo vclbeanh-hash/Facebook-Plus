@@ -80,6 +80,7 @@ static NSString *const kActionCacheSchedule = @"cacheSchedule";
 static NSString *const kActionAppIcon     = @"appIcon";
 static NSString *const kActionStudio = @"lemStudio";
 static NSString *const kActionAnalyzer = @"lemProfileAnalyzer";
+static NSString *const kActionLocalCheckName = @"lemLocalCheckName";
 static NSString *const kActionFonts       = @"fonts";
 static NSString *const kActionWelcome     = @"welcome";
 static NSString *const kActionReset       = @"reset";
@@ -907,6 +908,8 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 FBPSwitchRow(@"lemGlassReelsControls", @"Kính nút phát & tua Reels", @"Giữ điều khiển video gốc, thêm kính và phản sáng khi chạm", @"play.circle"),
                 FBPSwitchRow(@"lemFullGlass", @"Full Liquid Glass (Beta)", @"Mở rộng kính cho nút, menu và bảng bình luận tương thích", @"square.stack.3d.up"),
                 FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
+                FBPSwitchRow(@"lemLocalCheck", @"Dấu tích xanh trang trí", @"Chỉ trên máy này, không phải xác minh Meta", @"checkmark"),
+                FBPActionRow(kActionLocalCheckName, @"Tên hiển thị của anh", @"Nhập đúng tên trên Facebook", @"person.crop.circle", NO),
                 FBPSwitchRow(@"lemGlassElastic", @"Đàn hồi", nil, @"waveform.path"),
                 FBPSwitchRow(@"lemGlassAutoCompact", @"Thu gọn kính theo cuộn", nil, @"arrow.down.right.and.arrow.up.left"),
             ]),
@@ -1631,6 +1634,19 @@ static NSString *LEMAnalyzerDate(NSNumber *time) {
 
     if ([action isEqualToString:kActionClearCache]) {
         [self clearCache];
+    } else if ([action isEqualToString:kActionLocalCheckName]) {
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Tên hiển thị" message:@"Nhập đúng tên của anh trên Facebook. Dấu tích trang trí chỉ hiện trên thiết bị này, không phải xác minh Meta." preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
+            f.placeholder=@"Tên Facebook";
+            f.text=[FBPPrefs.shared stringForKey:@"lemLocalCheckName"];
+        }];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            NSString *name=[alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+            [FBPPrefs.shared setString:name forKey:@"lemLocalCheckName"];
+            [FBPPrefs.shared commit];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
     } else if ([action isEqualToString:kActionAnalyzer]) {
         [self.navigationController pushViewController:[[LEMProfileAnalyzerController alloc] init] animated:YES];
     } else if ([action isEqualToString:kActionStudio]) {
