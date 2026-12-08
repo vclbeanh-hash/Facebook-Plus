@@ -904,6 +904,7 @@ static NSArray<NSDictionary *> *FBPCategoryCatalog(void) {
                 @{ kRowType : kTypeSlider, kRowKey : @"lemGlassTransparency", kRowTitle : @"Độ trong suốt", kRowIcon : @"slider.horizontal.3" },
                 FBPSwitchRow(@"lemGlassHeader", @"Kính thanh tiêu đề", nil, @"rectangle.topthird.inset.filled"),
                 FBPSwitchRow(@"lemGlassSecondaryHeaders", @"Kính Reels & Thông báo", @"Thử nghiệm trên thanh tiêu đề tương thích", @"rectangle.topthird.inset.filled"),
+                FBPSwitchRow(@"lemGlassReelsControls", @"Kính nút phát & tua Reels", @"Giữ điều khiển video gốc, thêm kính và phản sáng khi chạm", @"play.circle"),
                 FBPSwitchRow(@"lemGlassComments", @"Kính bình luận (Beta)", nil, @"bubble.left"),
                 FBPSwitchRow(@"lemGlassElastic", @"Đàn hồi", nil, @"waveform.path"),
                 FBPSwitchRow(@"lemGlassAutoCompact", @"Thu gọn kính theo cuộn", nil, @"arrow.down.right.and.arrow.up.left"),
