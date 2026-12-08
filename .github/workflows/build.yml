@@ -18,7 +18,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/PULL_REQUEST_TEMPLATE.md"
   push:
-    branches: [main, lem-glass2-profile-analyzer-beta, lem-optical-glass4]
+    branches: [main, lem-glass2-profile-analyzer-beta, lem-optical-glass4, lem-full-glass5]
     paths-ignore:
       - "**.md"
       - "LICENSE"
@@ -57,7 +57,7 @@ jobs:
       - name: Upload built packages
         uses: actions/upload-artifact@v4
         with:
-          name: LEM-Optical-Glass4-rootless
+          name: LEM-Full-Glass5-rootless
           path: packages/Facebook-Plus-v*.deb
           if-no-files-found: error
           retention-days: 30
