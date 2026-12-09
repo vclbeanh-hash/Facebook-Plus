@@ -5,6 +5,7 @@
 #import <math.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <stdint.h>
 
 static const NSInteger kPiPTag=0x4C504950;
 static const NSUInteger kMaxViews=3000;
@@ -143,6 +144,27 @@ static NSURL *ReelProgressiveURL(id item){
     }
     return nil;
 }
+// Own player, never swizzle the Facebook decoder or replace its media item.
+@interface LEMInlineReelSurface : UIView
+@property(nonatomic,readonly) AVPlayerLayer *videoLayer;
+@end
+@implementation LEMInlineReelSurface
++ (Class)layerClass{return AVPlayerLayer.class;}
+- (AVPlayerLayer *)videoLayer{return (AVPlayerLayer *)self.layer;}
+@end
+static BOOL PauseCurrentReel(id playback){
+    if(!playback)return NO;
+    for(NSString *name in @[@"pause",@"pausePlayback"]){
+        SEL sel=NSSelectorFromString(name);
+        Method m=class_getInstanceMethod(object_getClass(playback),sel);
+        if(!m||method_getNumberOfArguments(m)!=2)continue;
+        char t[32]={0};method_getReturnType(m,t,sizeof(t));
+        if(t[0]!='v')continue;
+        @try{((void(*)(id,SEL))objc_msgSend)(playback,sel);return YES;}
+        @catch(__unused NSException *e){return NO;}
+    }
+    return NO;
+}
 @interface LEMReelsPiPManager : NSObject <AVPictureInPictureControllerDelegate,AVPlayerViewControllerDelegate>
 @property(nonatomic,strong) UIButton *button;
 @property(nonatomic,weak) UIView *host;
@@ -181,12 +203,22 @@ static NSURL *ReelProgressiveURL(id item){
 @property(nonatomic) float rateBeforePiP;
 @property(nonatomic) BOOL interrupted;
 @property(nonatomic,copy) NSString *lastPiPReport;
+@property(nonatomic,strong) LEMInlineReelSurface *inlineSurface;
+@property(nonatomic,strong) UIView *inlinePlaceholder;
+@property(nonatomic,strong) AVPlayer *inlinePlayer;
+@property(nonatomic,weak) UIView *inlineHost;
+@property(nonatomic,weak) id inlinePlayback;
+@property(nonatomic,weak) id inlineOriginalItem;
+@property(nonatomic) NSTimeInterval inlineDeadline;
+@property(nonatomic) float inlineRateBeforePiP;
+@property(nonatomic) BOOL inlineStarted;
+@property(nonatomic) BOOL inlineRestoring;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3.3" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -283,17 +315,17 @@ static NSURL *ReelProgressiveURL(id item){
     for(NSInteger i=101;i<=104;i++)((UIButton *)[self.panel.contentView viewWithTag:i]).enabled=p!=nil;
 }
 - (NSString *)viewerReport{
-    AVPlayer *p=self.nativeViewer.player;
+    AVPlayer *p=self.inlinePlayer?:self.nativeViewer.player;
     AVPlayerItem *item=p.currentItem;
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 3.3\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@",
+    return [NSString stringWithFormat:@"Beta 4\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@",
         [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:self.nativeViewer?[self viewerReport]:self.lastPiPReport?:@"Beta 3.3: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4: chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -484,6 +516,7 @@ static NSURL *ReelProgressiveURL(id item){
 }
 - (void)tick{
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(self.inlinePlayer&&self.controller){if(self.controller.isPictureInPictureActive){self.lastPiPReport=[self viewerReport];}if(self.pending)return;}
     if(self.nativeViewer){if(self.viewerPiP){self.lastPiPReport=[self viewerReport];return;}if(self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}
     UIWindow *w=ActiveWindow();
     UIView *host=w?BestReelHost(w):nil;
@@ -520,6 +553,116 @@ static NSURL *ReelProgressiveURL(id item){
     }else [self.panel removeFromSuperview];
     [host bringSubviewToFront:self.proButton];
 }
+- (void)clearInline{
+    if(!self.inlinePlayer&&!self.inlineSurface)return;
+    self.lastPiPReport=[self viewerReport];
+    [self.inlinePlayer pause];
+    self.inlineSurface.videoLayer.player=nil;
+    [self.inlinePlaceholder removeFromSuperview];
+    [self.inlineSurface removeFromSuperview];
+    self.inlinePlaceholder=nil;self.inlineSurface=nil;self.inlinePlayer=nil;
+    self.inlineHost=nil;self.inlinePlayback=nil;self.inlineOriginalItem=nil;
+    self.inlineStarted=NO;self.inlineRestoring=NO;
+    [self restoreViewerAudio];
+}
+- (void)failInline:(NSString *)message{
+    self.pipStatus=message;
+    self.pending=NO;self.controller=nil;self.layer=nil;
+    [self clearInline];[self tick];[self alert:message];
+}
+- (void)waitForInlinePiP:(AVPictureInPictureController *)p{
+    if(p!=self.controller||!self.pending||!self.inlinePlayer)return;
+    UIView *host=self.inlineHost;
+    id live=ReelPlayback(host,NULL);
+    id item=SafeGet(live,@"currentVideoPlaybackItem");
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+       !host.window||host!=BestReelHost(host.window)||live!=self.inlinePlayback||
+       !item||item!=self.inlineOriginalItem){
+        [self failInline:@"Reel đã thay đổi hoặc ứng dụng rời màn hình trước khi PiP sẵn sàng."];return;
+    }
+    if(self.inlinePlayer.currentItem.status==AVPlayerItemStatusFailed){
+        [self failInline:[NSString stringWithFormat:@"Không phát được Reel (%@ / %ld).",self.inlinePlayer.currentItem.error.domain?:@"AVPlayer",(long)self.inlinePlayer.currentItem.error.code]];return;
+    }
+    if(self.inlinePlayer.currentItem.status==AVPlayerItemStatusReadyToPlay&&
+       self.inlineSurface.videoLayer.readyForDisplay&&p.isPictureInPicturePossible){
+        self.inlineRateBeforePiP=self.inlinePlayer.rate>0?self.inlinePlayer.rate:1;
+        [p startPictureInPicture];
+        __weak typeof(self) weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            typeof(self) strong=weakSelf;
+            if(strong.controller==p&&strong.pending&&!p.isPictureInPictureActive)
+                [strong failInline:@"iOS chưa khởi động được cửa sổ nổi."];
+        });
+        return;
+    }
+    if(NSProcessInfo.processInfo.systemUptime>=self.inlineDeadline){
+        [self failInline:@"Video hoặc PiP chưa sẵn sàng. Giữ PRO để xem trạng thái."];return;
+    }
+    __weak typeof(self) weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.25*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf waitForInlinePiP:p];});
+}
+- (void)startInlineForHost:(UIView *)host playback:(id)playback item:(id)item{
+    UIWindow *w=ActiveWindow();
+    if(self.pending||self.controller||self.inlinePlayer||self.nativeViewer||
+       !host||!w||!Visible(host,w)||host!=BestReelHost(w)||
+       ReelPlayback(host,NULL)!=playback||SafeGet(playback,@"currentVideoPlaybackItem")!=item)return;
+    NSURL *url=ReelProgressiveURL(item);
+    UIView *overlay=nil;
+    for(UIView *v in host.subviews)
+        if([NSStringFromClass(v.class) containsString:@"ShortsViewerOverlay"]){overlay=v;break;}
+    if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
+    [self closePanel];
+    self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;
+    [self prepareViewerAudio];
+    self.inlinePlayer=[AVPlayer playerWithURL:url];
+    self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
+    self.inlineHost=host;self.inlinePlayback=playback;self.inlineOriginalItem=item;
+    LEMInlineReelSurface *surface=[[LEMInlineReelSurface alloc]initWithFrame:host.bounds];
+    surface.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    surface.backgroundColor=UIColor.blackColor;surface.userInteractionEnabled=NO;
+    surface.videoLayer.videoGravity=AVLayerVideoGravityResizeAspect;
+    surface.videoLayer.player=self.inlinePlayer;self.inlineSurface=surface;
+    // Only cover video, below the known Reel overlay so native actions remain accessible.
+    [host insertSubview:surface belowSubview:overlay];
+    UIView *placeholder=[[UIView alloc]initWithFrame:surface.bounds];
+    placeholder.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    placeholder.backgroundColor=UIColor.blackColor;placeholder.userInteractionEnabled=NO;
+    UIImageView *icon=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"pip" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:68 weight:UIImageSymbolWeightRegular]]];
+    icon.tintColor=[UIColor.whiteColor colorWithAlphaComponent:.75];icon.contentMode=UIViewContentModeScaleAspectFit;
+    UILabel *label=[UILabel new];label.text=@"Video đang phát trong cửa sổ nổi.";label.textColor=UIColor.whiteColor;
+    label.font=[UIFont systemFontOfSize:13];label.textAlignment=NSTextAlignmentCenter;label.numberOfLines=2;
+    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[icon,label]];
+    stack.axis=UILayoutConstraintAxisVertical;stack.spacing=15;stack.alignment=UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints=NO;
+    [placeholder addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[[stack.centerXAnchor constraintEqualToAnchor:placeholder.centerXAnchor],[stack.centerYAnchor constraintEqualToAnchor:placeholder.centerYAnchor],[stack.widthAnchor constraintLessThanOrEqualToAnchor:placeholder.widthAnchor constant:-28],[icon.heightAnchor constraintEqualToConstant:76],[icon.widthAnchor constraintEqualToConstant:120]]];
+    placeholder.hidden=YES;[surface addSubview:placeholder];self.inlinePlaceholder=placeholder;
+    AVPictureInPictureController *p=[[AVPictureInPictureController alloc]initWithPlayerLayer:surface.videoLayer];
+    if(!p){[self failInline:@"Không tạo được PiP native."];return;}
+    p.delegate=self;p.canStartPictureInPictureAutomaticallyFromInline=YES;
+    self.controller=p;self.layer=surface.videoLayer;self.pending=YES;
+    self.inlineDeadline=NSProcessInfo.processInfo.systemUptime+12;
+    self.button.hidden=YES;self.proButton.hidden=YES;
+    [self.inlinePlayer play];[self waitForInlinePiP:p];
+}
+- (void)openInlinePiP{
+    UIView *host=self.host;UIWindow *w=ActiveWindow();
+    NSString *report=nil;id playback=ReelPlayback(host,&report);
+    id item=SafeGet(playback,@"currentVideoPlaybackItem");
+    if(!w||!host||!Visible(host,w)||!ReelProgressiveURL(item)){
+        [self alert:[NSString stringWithFormat:@"Không có luồng HD/SD tương thích.\n%@",report?:@""]];return;
+    }
+    if(PauseCurrentReel(playback)){[self startInlineForHost:host playback:playback item:item];return;}
+    // If a safe pause API is absent, ask the user to pause the original Reel.
+    UIViewController *vc=Presenter(w);if(!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"PiP trực tiếp • Beta 4" message:@"Hãy tạm dừng Reel gốc trước để tránh hai luồng âm thanh. Nếu đã tạm dừng, chọn tiếp tục." preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf=self;__weak UIView *weakHost=host;__weak id weakPlayback=playback;__weak id weakItem=item;
+    [a addAction:[UIAlertAction actionWithTitle:@"Đã tạm dừng, mở PiP" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if(weakHost&&weakPlayback&&weakItem)[weakSelf startInlineForHost:weakHost playback:weakPlayback item:weakItem];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
 - (void)tap:(UIButton *)sender{
     if(self.pending||self.controller.isPictureInPictureActive)return;
     if(![AVPictureInPictureController isPictureInPictureSupported]){
@@ -531,7 +674,7 @@ static NSURL *ReelProgressiveURL(id item){
     AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
     self.lastNative=native;self.lastSample=sample;
     if(!layer){
-        [self openNativeViewer];return;
+        [self openInlinePiP];return;
     }
     [self closePanel];
     AVPictureInPictureController *p=[[AVPictureInPictureController alloc]initWithPlayerLayer:layer];
@@ -551,13 +694,33 @@ static NSURL *ReelProgressiveURL(id item){
         });
     });
 }
-- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)p{if(p==self.controller){self.pending=NO;[self tick];}}
-- (void)pictureInPictureController:(AVPictureInPictureController *)p failedToStartPictureInPictureWithError:(NSError *)error{
-    if(p!=self.controller)return;self.pending=NO;self.controller=nil;[self tick];[self alert:[NSString stringWithFormat:@"iOS từ chối PiP (mã %ld).",(long)error.code]];
+- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)p{
+    if(p==self.controller&&self.inlinePlayer){self.inlineRateBeforePiP=self.inlinePlayer.rate;self.pipStatus=@"Inline WillStart";}
 }
-- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)p{if(p==self.controller){self.pending=NO;self.controller=nil;[self tick];}}
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)p{
+    if(p!=self.controller)return;
+    self.pending=NO;
+    if(self.inlinePlayer){
+        self.inlineStarted=YES;self.inlinePlaceholder.hidden=NO;self.pipStatus=@"Inline DidStart";
+        AVPlayer *player=self.inlinePlayer;
+        AVAudioSession *audio=AVAudioSession.sharedInstance;
+        if(self.inlineRateBeforePiP>0&&!self.interrupted&&player.currentItem.status==AVPlayerItemStatusReadyToPlay&&player.timeControlStatus==AVPlayerTimeControlStatusPaused&&[audio.category isEqualToString:AVAudioSessionCategoryPlayback]&&[audio setActive:YES error:NULL]){
+            double d=CMTimeGetSeconds(player.currentItem.duration),t=CMTimeGetSeconds(player.currentTime);
+            if(isfinite(t)&&(!isfinite(d)||t<d-.15))[player playImmediatelyAtRate:self.inlineRateBeforePiP];
+        }
+        self.lastPiPReport=[self viewerReport];
+    }
+    [self tick];
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)p failedToStartPictureInPictureWithError:(NSError *)error{
+    if(p!=self.controller)return;
+    if(self.inlinePlayer){[self failInline:[NSString stringWithFormat:@"Inline PiP lỗi %@ / %ld",error.domain,(long)error.code]];return;}
+    self.pending=NO;self.controller=nil;[self tick];[self alert:[NSString stringWithFormat:@"iOS từ chối PiP (mã %ld).",(long)error.code]];
+}
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)p{if(p==self.controller){self.pending=NO;self.controller=nil;self.layer=nil;[self clearInline];[self tick];}}
 - (void)pictureInPictureController:(AVPictureInPictureController *)p restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler{
     // Restore only if the original Reel is still visible. Do not force navigation.
+    if(self.inlinePlayer){UIView *host=self.inlineHost;BOOL visible=host.window&&host==BestReelHost(host.window);completionHandler(visible);return;}
     completionHandler(self.host.window!=nil&&self.layer!=nil);
 }
 @end
@@ -570,7 +733,7 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager closePanel];}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerBackground];}];
-        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan&&gManager.nativeViewer){gManager.interrupted=YES;gManager.lastPiPReport=[gManager viewerReport];}}];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan&&(gManager.nativeViewer||gManager.inlinePlayer)){gManager.interrupted=YES;gManager.lastPiPReport=[gManager viewerReport];}}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[gManager viewerForeground];});}];
     });
 }
