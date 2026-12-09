@@ -295,7 +295,7 @@ static NSURL *ReelProgressiveURL(id item){
         viewer.showsPlaybackControls=YES;
         viewer.modalPresentationStyle=UIModalPresentationFullScreen;
         viewer.delegate=strong;
-        if(@available(iOS 16.0,*)){
+        if(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion>=16 && [viewer respondsToSelector:@selector(setSpeeds:)] && NSClassFromString(@"AVPlaybackSpeed")){
             NSMutableArray *speeds=[NSMutableArray new];
             for(NSNumber *n in @[@.25,@.5,@.75,@1,@1.25,@1.5,@2,@2.5,@3])
                 [speeds addObject:[[AVPlaybackSpeed alloc]initWithRate:n.floatValue localizedName:[NSString stringWithFormat:@"%@ lần",n]]];
