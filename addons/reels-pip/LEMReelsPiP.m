@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <math.h>
 
 static const NSInteger kPiPTag=0x4C504950;
 static const NSUInteger kMaxViews=3000;
@@ -89,20 +90,200 @@ static UIViewController *Presenter(UIWindow *window){
 @property(nonatomic) BOOL pending;
 @property(nonatomic) NSUInteger lastNative;
 @property(nonatomic) NSUInteger lastSample;
+@property(nonatomic,strong) UIButton *proButton;
+@property(nonatomic,strong) UIVisualEffectView *panel;
+@property(nonatomic,strong) UISlider *seekBar;
+@property(nonatomic,strong) UILabel *timeLabel;
+@property(nonatomic,strong) UIButton *speedButton;
+@property(nonatomic,weak) AVPlayerItem *scrubItem;
+@property(nonatomic,weak) AVPlayer *holdPlayer;
+@property(nonatomic,weak) AVPlayerItem *holdItem;
+@property(nonatomic) float oldRate;
+@property(nonatomic) BOOL holding;
+@property(nonatomic) BOOL scrubbing;
+@property(nonatomic) BOOL holdConsumed;
+@property(nonatomic) BOOL expanded;
+@property(nonatomic,weak) AVPlayerItem *qualityItem;
+@property(nonatomic) double oldBitrate;
+@property(nonatomic) double qualityCap;
+@property(nonatomic) BOOL qualitySet;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels PiP • Beta 1" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 2" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
+}
+- (AVPlayer *)visiblePlayer{
+    UIWindow *w=ActiveWindow();UIView *host=self.host;
+    if(!w||!host||!Visible(host,w))return nil;
+    NSUInteger native=0,sample=0;
+    AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
+    self.lastNative=native;self.lastSample=sample;
+    return layer.player;
+}
+- (NSString *)timeString:(double)value{
+    if(!isfinite(value)||value<0)return @"--:--";
+    NSInteger seconds=(NSInteger)MIN(value,359999);
+    return [NSString stringWithFormat:@"%02ld:%02ld",(long)(seconds/60),(long)(seconds%60)];
+}
+- (UIButton *)control:(NSString *)title action:(SEL)action{
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    b.tintColor=UIColor.whiteColor;
+    b.backgroundColor=[UIColor.whiteColor colorWithAlphaComponent:.12];
+    b.layer.cornerRadius=12;b.clipsToBounds=YES;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+- (void)restoreQuality{
+    AVPlayerItem *item=self.qualityItem;
+    if(item&&self.qualitySet&&fabs(item.preferredPeakBitRate-self.qualityCap)<1)
+        item.preferredPeakBitRate=self.oldBitrate;
+    self.qualityItem=nil;self.qualitySet=NO;
+}
+- (void)finishHold{
+    AVPlayer *p=self.holdPlayer;
+    if(self.holding&&p&&p.currentItem==self.holdItem&&fabs(p.rate-2)<.01)p.rate=self.oldRate;
+    self.holding=NO;self.holdItem=nil;self.holdPlayer=nil;
+}
+- (void)closePanel{
+    [self finishHold];[self restoreQuality];
+    self.scrubbing=NO;self.scrubItem=nil;self.expanded=NO;
+    [self.panel removeFromSuperview];
+}
+- (void)makePanel{
+    if(self.panel)return;
+    UIVisualEffectView *panel=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+    panel.layer.cornerRadius=20;panel.clipsToBounds=YES;panel.layer.borderWidth=.5;
+    panel.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.35].CGColor;
+    panel.contentView.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.15];
+    self.timeLabel=[UILabel new];self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium];
+    self.timeLabel.textColor=UIColor.whiteColor;self.timeLabel.textAlignment=NSTextAlignmentCenter;
+    self.seekBar=[UISlider new];self.seekBar.minimumValue=0;self.seekBar.maximumValue=1;
+    self.seekBar.minimumTrackTintColor=UIColor.whiteColor;self.seekBar.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:.25];
+    [self.seekBar addTarget:self action:@selector(seekDown:) forControlEvents:UIControlEventTouchDown];
+    [self.seekBar addTarget:self action:@selector(seekChange:) forControlEvents:UIControlEventValueChanged];
+    [self.seekBar addTarget:self action:@selector(seekUp:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside];
+    [self.seekBar addTarget:self action:@selector(seekCancel:) forControlEvents:UIControlEventTouchCancel];
+    [panel.contentView addSubview:self.timeLabel];[panel.contentView addSubview:self.seekBar];
+    UIButton *back=[self control:@"−10s" action:@selector(back:)];back.tag=101;
+    self.speedButton=[self control:@"1×" action:@selector(speed:)];self.speedButton.tag=102;
+    UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(holdSpeed:)];
+    hold.minimumPressDuration=.25;hold.cancelsTouchesInView=YES;[self.speedButton addGestureRecognizer:hold];
+    UIButton *forward=[self control:@"+10s" action:@selector(forward:)];forward.tag=103;
+    UIButton *quality=[self control:@"Chất lượng" action:@selector(quality:)];quality.tag=104;
+    for(UIButton *b in @[back,self.speedButton,forward,quality])[panel.contentView addSubview:b];
+    self.panel=panel;
+}
+- (void)layoutPanel:(CGRect)frame{
+    self.panel.frame=frame;
+    CGFloat width=frame.size.width;
+    self.timeLabel.frame=CGRectMake(10,7,width-20,20);
+    self.seekBar.frame=CGRectMake(14,28,width-28,32);
+    CGFloat buttonWidth=(width-20-3*6)/4;
+    for(NSInteger i=0;i<4;i++)[self.panel.contentView viewWithTag:101+i].frame=CGRectMake(10+i*(buttonWidth+6),66,buttonWidth,34);
+}
+- (void)updatePanel{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    if(self.holding&&(p!=self.holdPlayer||item!=self.holdItem))[self finishHold];
+    if(self.qualityItem&&self.qualityItem!=item)[self restoreQuality];
+    if(self.scrubbing&&item!=self.scrubItem){self.scrubbing=NO;self.scrubItem=nil;}
+    double duration=item?CMTimeGetSeconds(item.duration):NAN;
+    double current=p?CMTimeGetSeconds(p.currentTime):NAN;
+    BOOL usable=item&&isfinite(duration)&&duration>0&&isfinite(current);
+    self.seekBar.enabled=usable;
+    if(!self.scrubbing){
+        self.seekBar.value=usable?(float)MAX(0,MIN(1,current/duration)):0;
+        self.timeLabel.text=usable?[NSString stringWithFormat:@"%@  /  %@",[self timeString:current],[self timeString:duration]]:@"Trình phát chưa tương thích";
+    }
+    [self.speedButton setTitle:p?[NSString stringWithFormat:@"%.2g×",p.rate>0?p.rate:1]:@"1×" forState:UIControlStateNormal];
+    for(NSInteger i=101;i<=104;i++)((UIButton *)[self.panel.contentView viewWithTag:i]).enabled=p!=nil;
+}
+- (void)toggle:(UIButton *)sender{
+    if(self.expanded){[self closePanel];return;}
+    if(![self visiblePlayer]){
+        [self alert:[NSString stringWithFormat:@"Reel này chưa có AVPlayer tương thích.\nAVPlayerLayer: %lu • SampleBuffer: %lu.",(unsigned long)self.lastNative,(unsigned long)self.lastSample]];
+        return;
+    }
+    self.expanded=YES;[self makePanel];[self tick];
+}
+- (void)seekDown:(UISlider *)slider{
+    self.scrubItem=[self visiblePlayer].currentItem;self.scrubbing=self.scrubItem!=nil;
+}
+- (void)seekChange:(UISlider *)slider{
+    if(!self.scrubbing)return;
+    double d=CMTimeGetSeconds(self.scrubItem.duration);
+    if(isfinite(d)&&d>0)self.timeLabel.text=[NSString stringWithFormat:@"%@  /  %@",[self timeString:slider.value*d],[self timeString:d]];
+}
+- (void)seekCancel:(UISlider *)slider{self.scrubbing=NO;self.scrubItem=nil;[self updatePanel];}
+- (void)seekUp:(UISlider *)slider{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    if(self.scrubbing&&item&&item==self.scrubItem){
+        double d=CMTimeGetSeconds(item.duration);
+        if(isfinite(d)&&d>0)[p seekToTime:CMTimeMakeWithSeconds(slider.value*d,600) toleranceBefore:CMTimeMakeWithSeconds(.15,600) toleranceAfter:CMTimeMakeWithSeconds(.15,600)];
+    }
+    [self seekCancel:slider];
+}
+- (void)skip:(double)delta{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    if(!item)return;
+    double d=CMTimeGetSeconds(item.duration),t=CMTimeGetSeconds(p.currentTime);
+    if(!isfinite(d)||d<=0||!isfinite(t))return;
+    [p seekToTime:CMTimeMakeWithSeconds(MAX(0,MIN(d,t+delta)),600) toleranceBefore:CMTimeMakeWithSeconds(.15,600) toleranceAfter:CMTimeMakeWithSeconds(.15,600)];
+}
+- (void)back:(UIButton *)sender{[self skip:-10];}
+- (void)forward:(UIButton *)sender{[self skip:10];}
+- (void)holdSpeed:(UILongPressGestureRecognizer *)gesture{
+    if(gesture.state==UIGestureRecognizerStateBegan){
+        AVPlayer *p=[self visiblePlayer];if(!p.currentItem||p.rate<=0)return;
+        self.holdPlayer=p;self.holdItem=p.currentItem;self.oldRate=p.rate;self.holding=YES;p.rate=2;
+    }else if(gesture.state==UIGestureRecognizerStateEnded||gesture.state==UIGestureRecognizerStateCancelled||gesture.state==UIGestureRecognizerStateFailed){[self finishHold];}
+}
+- (void)speed:(UIButton *)sender{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    UIViewController *vc=Presenter(ActiveWindow());
+    if(!item||!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Tốc độ phát" message:@"Giữ nút tốc độ để phát tạm 2×." preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;__weak AVPlayerItem *weakItem=item;
+    for(NSNumber *v in @[@.25,@.5,@.75,@1,@1.25,@1.5,@2,@2.5,@3]){
+        [a addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@×",v] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            AVPlayer *active=[weakSelf visiblePlayer];if(weakItem&&active.currentItem==weakItem)active.rate=v.floatValue;
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView=sender;a.popoverPresentationController.sourceRect=sender.bounds;
+    [vc presentViewController:a animated:YES completion:nil];
+}
+- (void)quality:(UIButton *)sender{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    UIViewController *vc=Presenter(ActiveWindow());if(!item||!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Giới hạn bitrate" message:@"Chỉ là gợi ý cho trình phát thích ứng, không ép độ phân giải." preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;__weak AVPlayerItem *weakItem=item;
+    NSArray *labels=@[@"Tự động",@"Tiết kiệm (1 Mbps)",@"Cân bằng (3 Mbps)",@"Ưu tiên cao (8 Mbps)"];
+    NSArray *rates=@[@0,@1000000,@3000000,@8000000];
+    for(NSUInteger i=0;i<labels.count;i++){
+        NSNumber *rate=rates[i];
+        [a addAction:[UIAlertAction actionWithTitle:labels[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            typeof(self) strong=weakSelf;
+            AVPlayer *active=[strong visiblePlayer];if(!strong||!weakItem||active.currentItem!=weakItem)return;
+            [strong restoreQuality];strong.qualityItem=weakItem;strong.oldBitrate=weakItem.preferredPeakBitRate;
+            strong.qualityCap=rate.doubleValue;strong.qualitySet=YES;weakItem.preferredPeakBitRate=strong.qualityCap;
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView=sender;a.popoverPresentationController.sourceRect=sender.bounds;
+    [vc presentViewController:a animated:YES completion:nil];
 }
 - (void)tick{
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     UIWindow *w=ActiveWindow();
     UIView *host=w?BestReelHost(w):nil;
-    if(!host){[self.button removeFromSuperview];self.host=nil;return;}
+    if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];self.host=nil;return;}
+    if(self.host&&self.host!=host)[self closePanel];
     if(!self.button){
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
         b.tag=kPiPTag;b.tintColor=UIColor.whiteColor;b.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.42];
@@ -121,6 +302,18 @@ static UIViewController *Presenter(UIWindow *window){
     self.button.frame=CGRectMake(pos.x,pos.y,38,38);
     self.button.hidden=self.pending||self.controller.isPictureInPictureActive;
     [host bringSubviewToFront:self.button];
+    if(!self.proButton){self.proButton=[self control:@"PRO" action:@selector(toggle:)];self.proButton.accessibilityLabel=@"Reels Pro điều khiển video";}
+    if(self.proButton.superview!=host){[self.proButton removeFromSuperview];[host addSubview:self.proButton];}
+    self.proButton.frame=CGRectMake(pos.x+44,pos.y,48,38);
+    self.proButton.hidden=self.button.hidden;
+    if(self.expanded&&!self.button.hidden){
+        CGFloat width=MIN(330,visible.size.width-28);
+        if(width<180){[self closePanel];return;}
+        if(self.panel.superview!=host){[self.panel removeFromSuperview];[host addSubview:self.panel];}
+        [self layoutPanel:CGRectMake(pos.x,pos.y+46,width,110)];
+        [host bringSubviewToFront:self.panel];[self updatePanel];
+    }else [self.panel removeFromSuperview];
+    [host bringSubviewToFront:self.proButton];
 }
 - (void)tap:(UIButton *)sender{
     if(self.pending||self.controller.isPictureInPictureActive)return;
@@ -133,8 +326,9 @@ static UIViewController *Presenter(UIWindow *window){
     AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
     self.lastNative=native;self.lastSample=sample;
     if(!layer){
-        [self alert:[NSString stringWithFormat:@"Không tìm thấy AVPlayerLayer đang sẵn sàng trong Reel này.\nAVPlayerLayer: %lu • SampleBuffer: %lu.\nBản Beta 1 không can thiệp vào bộ giải mã riêng của Facebook.",(unsigned long)native,(unsigned long)sample]];return;
+        [self alert:[NSString stringWithFormat:@"Không tìm thấy AVPlayerLayer đang sẵn sàng trong Reel này.\nAVPlayerLayer: %lu • SampleBuffer: %lu.\nBản Reels Pro không can thiệp vào bộ giải mã riêng của Facebook.",(unsigned long)native,(unsigned long)sample]];return;
     }
+    [self closePanel];
     AVPictureInPictureController *p=[[AVPictureInPictureController alloc]initWithPlayerLayer:layer];
     if(!p){[self alert:@"Không tạo được bộ điều khiển PiP."];return;}
     p.delegate=self;
@@ -169,5 +363,6 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
         gManager=[LEMReelsPiPManager new];
         NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){[gManager tick];}];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager closePanel];}];
     });
 }
