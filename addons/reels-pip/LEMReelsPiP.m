@@ -152,6 +152,67 @@ static NSURL *ReelProgressiveURL(id item){
 + (Class)layerClass{return AVPlayerLayer.class;}
 - (AVPlayerLayer *)videoLayer{return (AVPlayerLayer *)self.layer;}
 @end
+// Learn only an actual callsite argument used by the active Reel controller.
+typedef void (*LEMPauseIMP)(id,SEL,id);
+static LEMPauseIMP originalPauseCallsite,originalPauseMonitor;
+static __weak id learnedPauseOwner;
+static NSString *learnedPauseToken;
+static SEL learnedPauseSelector;
+static BOOL learnedNilToken;
+static NSString *pauseArgumentType=@"chưa quan sát";
+static BOOL observingPauseCall;
+static BOOL CompatiblePauseMethod(Method m){
+    if(!m||method_getNumberOfArguments(m)!=3)return NO;
+    char ret[16]={0},arg[32]={0};
+    method_getReturnType(m,ret,sizeof(ret));method_getArgumentType(m,2,arg,sizeof(arg));
+    return ret[0]=='v'&&arg[0]=='@';
+}
+static void ObservePause(id owner,SEL sel,id arg){
+    if(observingPauseCall||!NSThread.isMainThread||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    UIWindow *w=ActiveWindow();
+    UIView *host=w?BestReelHost(w):nil;
+    if(!host||ReelPlayback(host,NULL)!=owner)return;
+    pauseArgumentType=arg?NSStringFromClass([arg class]):@"nil";
+    // No arbitrary context object retention, no argument contents in diagnostics.
+    if(arg&&(![arg isKindOfClass:NSString.class]||[(NSString *)arg length]>128))return;
+    learnedPauseOwner=owner;learnedPauseSelector=sel;
+    learnedNilToken=arg==nil;learnedPauseToken=arg?[(NSString *)arg copy]:nil;
+}
+static void PauseCallsiteObserver(id owner,SEL sel,id arg){
+    @try{ObservePause(owner,sel,arg);}@catch(__unused NSException *e){}
+    if(originalPauseCallsite)originalPauseCallsite(owner,sel,arg);
+}
+static void PauseMonitorObserver(id owner,SEL sel,id arg){
+    @try{ObservePause(owner,sel,arg);}@catch(__unused NSException *e){}
+    if(originalPauseMonitor)originalPauseMonitor(owner,sel,arg);
+}
+static void InstallPauseObserver(NSString *name,LEMPauseIMP replacement,LEMPauseIMP *original){
+    if(*original)return;
+    Class cls=NSClassFromString(@"FBVideoPlaybackController");
+    if(!cls)return;
+    SEL sel=NSSelectorFromString(name);Method m=class_getInstanceMethod(cls,sel);
+    if(!CompatiblePauseMethod(m))return;
+    IMP prev=method_getImplementation(m);
+    if(!prev||prev==(IMP)replacement)return;
+    *original=(LEMPauseIMP)prev;
+    if(!class_addMethod(cls,sel,(IMP)replacement,method_getTypeEncoding(m))){
+        method_setImplementation(m,(IMP)replacement);
+    }
+}
+static void InstallPauseObservers(void){
+    InstallPauseObserver(@"pauseFromCallsite:",PauseCallsiteObserver,&originalPauseCallsite);
+    InstallPauseObserver(@"pauseFromMonitorWithCallsite:",PauseMonitorObserver,&originalPauseMonitor);
+}
+static BOOL TryLearnedPause(id playback){
+    if(!NSThread.isMainThread||playback!=learnedPauseOwner||!learnedPauseSelector||
+       (!learnedNilToken&&!learnedPauseToken))return NO;
+    if(!CompatiblePauseMethod(class_getInstanceMethod(object_getClass(playback),learnedPauseSelector)))return NO;
+    BOOL ok=NO;observingPauseCall=YES;
+    @try{((void(*)(id,SEL,id))objc_msgSend)(playback,learnedPauseSelector,learnedPauseToken);ok=YES;}
+    @catch(__unused NSException *e){ok=NO;}
+    @finally{observingPauseCall=NO;}
+    return ok;
+}
 static BOOL PauseObject(id object){
     if(!object)return NO;
     if([object isKindOfClass:AVPlayer.class]){[(AVPlayer *)object pause];return YES;}
@@ -168,7 +229,8 @@ static BOOL PauseObject(id object){
 }
 static BOOL PauseCurrentReel(id playback,UIView *host){
     if(!playback||!host.window)return NO;
-    if(PauseObject(playback))return YES;
+    InstallPauseObservers();
+    if(PauseObject(playback)||TryLearnedPause(playback))return YES;
     for(NSString *key in @[@"player",@"avPlayer",@"videoPlayer",@"playbackEngine"]){
         id target=SafeGet(playback,key);
         if([target isKindOfClass:AVPlayer.class]){[(AVPlayer *)target pause];return YES;}
@@ -205,7 +267,7 @@ static NSString *PauseDiagnostic(id playback){
         }
         free(methods);
     }
-    return [NSString stringWithFormat:@"Playback %@\nPause API: %@",NSStringFromClass([playback class]),names.count?[[names array] componentsJoinedByString:@"\n"]:@"không thấy"];
+    return [NSString stringWithFormat:@"Playback %@\nObserver: %@ • Argument type: %@\nLearned: %@\nPause API: %@",NSStringFromClass([playback class]),(originalPauseCallsite||originalPauseMonitor)?@"YES":@"NO",pauseArgumentType,(learnedPauseOwner==playback&&learnedPauseSelector&&(learnedNilToken||learnedPauseToken))?@"YES":@"NO",names.count?[[names array] componentsJoinedByString:@"\n"]:@"không thấy"];
 }
 @interface LEMReelsPiPManager : NSObject <AVPictureInPictureControllerDelegate,AVPlayerViewControllerDelegate>
 @property(nonatomic,strong) UIButton *button;
@@ -261,7 +323,7 @@ static NSString *PauseDiagnostic(id playback){
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.2" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.3" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -363,12 +425,12 @@ static NSString *PauseDiagnostic(id playback){
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 4.2\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\n%@",
+    return [NSString stringWithFormat:@"Beta 4.3\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\n%@",
         [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO",self.backgroundReport?:@"Home: chưa thử"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.2: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.3: chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -682,7 +744,7 @@ static NSString *PauseDiagnostic(id playback){
     if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
     [self closePanel];
     self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;self.inlineRateBeforePiP=0;
-    self.lastPiPReport=@"Beta 4.2 • Direct PiP: đang mở luồng video.";
+    self.lastPiPReport=@"Beta 4.3 • Direct PiP: đang mở luồng video.";
     [self prepareViewerAudio];
     self.inlinePlayer=[AVPlayer playerWithURL:url];
     self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
@@ -706,7 +768,7 @@ static NSString *PauseDiagnostic(id playback){
     [self.inlinePlayer play];[self waitForInlinePiP:p];
 }
 - (void)openInlinePiP{
-    self.lastPiPReport=@"Beta 4.2 • Direct PiP: đã nhấn nút, chưa mở player.";
+    self.lastPiPReport=@"Beta 4.3 • Direct PiP: đã nhấn nút, chưa mở player.";
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     NSString *report=nil;id playback=ReelPlayback(host,&report);
     id item=SafeGet(playback,@"currentVideoPlaybackItem");
@@ -716,7 +778,7 @@ static NSString *PauseDiagnostic(id playback){
     if(PauseCurrentReel(playback,host)){
         [self startInlineForHost:host playback:playback item:item];return;
     }
-    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.2 • Không tìm được lệnh Pause an toàn.\n%@",PauseDiagnostic(playback)];
+    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.3 • Tạm dừng Reel gốc một lần, rồi thử PiP lại. Chỉ dùng tham số Pause đã quan sát.\n%@",PauseDiagnostic(playback)];
     [self alert:self.lastPiPReport];
 }
 - (void)tap:(UIButton *)sender{
@@ -785,7 +847,8 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
     if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"])return;
     dispatch_async(dispatch_get_main_queue(),^{
         gManager=[LEMReelsPiPManager new];
-        NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){[gManager tick];}];
+        InstallPauseObservers();
+        NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){InstallPauseObservers();[gManager tick];}];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager closePanel];}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerBackground];}];
