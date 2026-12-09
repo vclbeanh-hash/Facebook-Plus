@@ -3,6 +3,8 @@
 #import <AVKit/AVKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 
 static const NSInteger kPiPTag=0x4C504950;
 static const NSUInteger kMaxViews=3000;
@@ -82,7 +84,66 @@ static UIViewController *Presenter(UIWindow *window){
     }
     return v;
 }
-@interface LEMReelsPiPManager : NSObject <AVPictureInPictureControllerDelegate>
+// Only the visible Reels controller; no broad runtime scan, URL logging or caching.
+static id SafeGet(id object, NSString *name){
+    if(!object)return nil;
+    SEL sel=NSSelectorFromString(name);
+    Method m=class_getInstanceMethod(object_getClass(object),sel);
+    if(!m||method_getNumberOfArguments(m)!=2)return nil;
+    char t[32]={0};method_getReturnType(m,t,sizeof(t));
+    if(t[0]!='@')return nil;
+    @try{return ((id(*)(id,SEL))objc_msgSend)(object,sel);}
+    @catch(__unused NSException *e){return nil;}
+}
+static id SafeIvar(id object,const char *name){
+    if(!object)return nil;
+    Ivar iv=class_getInstanceVariable(object_getClass(object),name);
+    if(!iv||!ivar_getTypeEncoding(iv)||ivar_getTypeEncoding(iv)[0]!='@')return nil;
+    @try{return object_getIvar(object,iv);}
+    @catch(__unused NSException *e){return nil;}
+}
+static UIViewController *ReelController(UIView *host){
+    Class target=NSClassFromString(@"FBVideoHomeUnifiedPlayerViewController");
+    if(!target||!host.window)return nil;
+    for(UIResponder *r=host;r;r=r.nextResponder)
+        if([r isKindOfClass:target])return (UIViewController *)r;
+    UIViewController *root=host.window.rootViewController;
+    if(!root)return nil;
+    NSMutableArray *q=[NSMutableArray arrayWithObject:root];UIViewController *found=nil;
+    NSUInteger count=0;
+    while(q.count&&count++<150){
+        UIViewController *vc=q.lastObject;[q removeLastObject];
+        UIView *v=vc.viewIfLoaded;
+        if([vc isKindOfClass:target]&&v.window==host.window&&[host isDescendantOfView:v]){
+            if(found&&found!=vc)return nil;found=vc;
+        }
+        [q addObjectsFromArray:vc.childViewControllers];
+        if(vc.presentedViewController)[q addObject:vc.presentedViewController];
+    }
+    return found;
+}
+static id ReelPlayback(UIView *host,NSString **report){
+    UIViewController *vc=ReelController(host);
+    id feed=SafeIvar(vc,"_feedViewController");
+    id advance=SafeIvar(feed,"_feedAutoAdvanceController");
+    id monitor=SafeIvar(advance,"_currentVideoMonitor");
+    id playback=SafeGet(monitor,@"activePlaybackController");
+    id item=SafeGet(playback,@"currentVideoPlaybackItem");
+    if(report)*report=[NSString stringWithFormat:@"VC %@ • Feed %@ • Monitor %@\nPlayback %@ • Item %@",vc?NSStringFromClass(vc.class):@"0",feed?@"YES":@"0",monitor?@"YES":@"0",playback?NSStringFromClass([playback class]):@"0",item?NSStringFromClass([item class]):@"0"];
+    return playback;
+}
+static NSURL *ReelProgressiveURL(id item){
+    for(NSString *key in @[@"HDPlaybackURL",@"hdPlaybackURL",@"SDPlaybackURL",@"sdPlaybackURL"]){
+        id val=SafeGet(item,key);NSURL *u=nil;
+        if([val isKindOfClass:NSURL.class])u=val;
+        else if([val isKindOfClass:NSString.class])u=[NSURL URLWithString:val];
+        if(![u.scheme.lowercaseString isEqualToString:@"https"]||u.user.length||u.password.length)continue;
+        NSString *domain=u.host.lowercaseString;
+        if([domain isEqualToString:@"fbcdn.net"]||[domain hasSuffix:@".fbcdn.net"]||[domain isEqualToString:@"facebook.com"]||[domain hasSuffix:@".facebook.com"]||[domain hasSuffix:@".fbsbx.com"])return u;
+    }
+    return nil;
+}
+@interface LEMReelsPiPManager : NSObject <AVPictureInPictureControllerDelegate,AVPlayerViewControllerDelegate>
 @property(nonatomic,strong) UIButton *button;
 @property(nonatomic,weak) UIView *host;
 @property(nonatomic,strong) AVPictureInPictureController *controller;
@@ -107,12 +168,14 @@ static UIViewController *Presenter(UIWindow *window){
 @property(nonatomic) double oldBitrate;
 @property(nonatomic) double qualityCap;
 @property(nonatomic) BOOL qualitySet;
+@property(nonatomic,strong) AVPlayerViewController *nativeViewer;
+@property(nonatomic) BOOL viewerPiP;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 2" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -122,7 +185,12 @@ static UIViewController *Presenter(UIWindow *window){
     NSUInteger native=0,sample=0;
     AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
     self.lastNative=native;self.lastSample=sample;
-    return layer.player;
+    if(layer.player)return layer.player;
+    id playback=ReelPlayback(host,NULL);
+    id candidate=SafeGet(playback,@"player");
+    if(![candidate isKindOfClass:AVPlayer.class])candidate=SafeGet(playback,@"avPlayer");
+    if([candidate isKindOfClass:AVPlayer.class]&&((AVPlayer *)candidate).currentItem.status==AVPlayerItemStatusReadyToPlay)return candidate;
+    return nil;
 }
 - (NSString *)timeString:(double)value{
     if(!isfinite(value)||value<0)return @"--:--";
@@ -203,11 +271,57 @@ static UIViewController *Presenter(UIWindow *window){
     [self.speedButton setTitle:p?[NSString stringWithFormat:@"%.2g×",p.rate>0?p.rate:1]:@"1×" forState:UIControlStateNormal];
     for(NSInteger i=101;i<=104;i++)((UIButton *)[self.panel.contentView viewWithTag:i]).enabled=p!=nil;
 }
+- (void)openNativeViewer{
+    UIView *host=self.host;UIWindow *w=ActiveWindow();
+    if(!host||!w||!Visible(host,w)||self.nativeViewer)return;
+    NSString *report=nil;id playback=ReelPlayback(host,&report);
+    id item=SafeGet(playback,@"currentVideoPlaybackItem");
+    NSURL *url=ReelProgressiveURL(item);
+    if(!url){[self alert:[NSString stringWithFormat:@"Không có luồng HD/SD trực tiếp tương thích. Không giải mã DASH hoặc nội dung bảo vệ.\n%@",report?:@""]];return;}
+    UIViewController *vc=Presenter(w);
+    if(!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Mở Reel bằng trình phát iOS?" message:@"Video mở trong trình phát riêng, không tiếp nối chính xác vị trí cũ. Dùng nút Play, tua, tốc độ và PiP của iOS. Nếu âm thanh Facebook vẫn phát, đóng trình phát và tạm dừng Reel trước khi thử lại." preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf=self;__weak id weakItem=item;
+    [a addAction:[UIAlertAction actionWithTitle:@"Mở trình phát" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        typeof(self) strong=weakSelf;UIView *active=strong.host;
+        id live=SafeGet(ReelPlayback(active,NULL),@"currentVideoPlaybackItem");
+        if(!strong||!weakItem||live!=weakItem){[strong alert:@"Reel đã thay đổi. Mở lại PRO trên video hiện tại."];return;}
+        NSURL *fresh=ReelProgressiveURL(live);if(!fresh)return;
+        UIViewController *presenter=Presenter(ActiveWindow());if(!presenter||presenter.presentedViewController)return;
+        [strong closePanel];
+        AVPlayerViewController *viewer=[AVPlayerViewController new];
+        viewer.player=[AVPlayer playerWithURL:fresh];
+        viewer.allowsPictureInPicturePlayback=YES;
+        viewer.showsPlaybackControls=YES;
+        viewer.modalPresentationStyle=UIModalPresentationFullScreen;
+        viewer.delegate=strong;
+        if(@available(iOS 16.0,*)){
+            NSMutableArray *speeds=[NSMutableArray new];
+            for(NSNumber *n in @[@.25,@.5,@.75,@1,@1.25,@1.5,@2,@2.5,@3])
+                [speeds addObject:[[AVPlaybackSpeed alloc]initWithRate:n.floatValue localizedName:[NSString stringWithFormat:@"%@ lần",n]]];
+            viewer.speeds=speeds;
+        }
+        strong.nativeViewer=viewer;
+        // Start only on explicit play; the system manages audio and PiP.
+        [presenter presentViewController:viewer animated:YES completion:nil];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
+- (void)playerViewControllerWillStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer)self.viewerPiP=YES;}
+- (void)playerViewController:(AVPlayerViewController *)vc failedToStartPictureInPictureWithError:(NSError *)error{if(vc==self.nativeViewer){self.viewerPiP=NO;}}
+- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=NO;if(!vc.presentingViewController){[vc.player pause];self.nativeViewer=nil;}}}
+- (void)playerViewController:(AVPlayerViewController *)vc restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler{
+    if(vc!=self.nativeViewer){completionHandler(NO);return;}
+    if(vc.presentingViewController){completionHandler(YES);return;}
+    UIViewController *p=Presenter(ActiveWindow());
+    if(!p||p.presentedViewController){completionHandler(NO);return;}
+    [p presentViewController:vc animated:YES completion:^{completionHandler(YES);}];
+}
 - (void)toggle:(UIButton *)sender{
     if(self.expanded){[self closePanel];return;}
     if(![self visiblePlayer]){
-        [self alert:[NSString stringWithFormat:@"Reel này chưa có AVPlayer tương thích.\nAVPlayerLayer: %lu • SampleBuffer: %lu.",(unsigned long)self.lastNative,(unsigned long)self.lastSample]];
-        return;
+        [self openNativeViewer];return;
     }
     self.expanded=YES;[self makePanel];[self tick];
 }
@@ -280,6 +394,7 @@ static UIViewController *Presenter(UIWindow *window){
 }
 - (void)tick{
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(self.nativeViewer){if(self.viewerPiP||self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;}
     UIWindow *w=ActiveWindow();
     UIView *host=w?BestReelHost(w):nil;
     if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];self.host=nil;return;}
@@ -326,7 +441,7 @@ static UIViewController *Presenter(UIWindow *window){
     AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
     self.lastNative=native;self.lastSample=sample;
     if(!layer){
-        [self alert:[NSString stringWithFormat:@"Không tìm thấy AVPlayerLayer đang sẵn sàng trong Reel này.\nAVPlayerLayer: %lu • SampleBuffer: %lu.\nBản Reels Pro không can thiệp vào bộ giải mã riêng của Facebook.",(unsigned long)native,(unsigned long)sample]];return;
+        [self openNativeViewer];return;
     }
     [self closePanel];
     AVPictureInPictureController *p=[[AVPictureInPictureController alloc]initWithPlayerLayer:layer];
