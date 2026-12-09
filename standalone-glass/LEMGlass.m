@@ -1,4 +1,4 @@
-// LEM Liquid Glass standalone B5 — local cosmetic changes only.
+// LEM Liquid Glass standalone B6 — local cosmetic changes only.
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -169,7 +169,62 @@ static void record(UIView*v,NSInteger k,NSString*result){
  NSString*line=[NSString stringWithFormat:@"%@ | %@ | %.0fx%.0f | %@",cat(k),NSStringFromClass(v.class),v.bounds.size.width,v.bounds.size.height,result];
  if(![records containsObject:line])[records addObject:line];
 }
+
+// Native tab bars already have their own material. Do not ever insert another
+// effect view, rim, or per-button glass inside their hierarchy.
+static BOOL tabRoot(UIView*v){
+ NSString*n=cn(v);CGSize z=v.bounds.size;
+ if(z.width<140||z.height<24||z.height>145)return NO;
+ return [v isKindOfClass:UITabBar.class]||[n isEqualToString:@"fbfloatingtabbar"]||[n isEqualToString:@"fbnativetabbar"]||[n isEqualToString:@"fbtabbarcontainerview"]||[n hasSuffix:@".fbfloatingtabbar"];
+}
+static BOOL tabAncestor(UIView*v){
+ for(UIView*p=v.superview;p;p=p.superview)if(tabRoot(p)||any(cn(p),@[@"fbfloatingtabbar",@"fbnativetabbar",@"fbtabbarcontainerview"]))return YES;
+ return NO;
+}
+static BOOL tabInterior(UIView*v){
+ return tabAncestor(v)||any(cn(v),@[@"fbfloatingtabbar",@"fbnativetabbar",@"fbtabbarcontainerview"]);
+}
+static void tabEffects(UIView*v,UIView*root,NSMutableArray<UIVisualEffectView*>*out,int depth){
+ if(depth<0||out.count>=12)return;
+ for(UIView*c in v.subviews){
+  if(c.hidden||c.alpha<0.03||own(c)||media(c))continue;
+  if([c isKindOfClass:UIVisualEffectView.class]){
+   CGRect r=[c convertRect:c.bounds toView:root];
+   CGRect overlap=CGRectIntersection(r,root.bounds);
+   if(!CGRectIsNull(overlap)&&CGRectGetWidth(overlap)>=root.bounds.size.width*0.75&&CGRectGetHeight(overlap)>=root.bounds.size.height*0.65&&((UIVisualEffectView*)c).effect)[out addObject:(UIVisualEffectView*)c];
+   continue; // UIKit effect internals are not independent backgrounds.
+  }
+  tabEffects(c,root,out,depth-1);
+ }
+}
+static void applyTab(UIView*v){
+ ++hits[1];
+ if(!on(1)||!nativeOK){++skips[1];return;}
+ NSMutableArray<UIVisualEffectView*>*effects=[NSMutableArray array];
+ tabEffects(v,v,effects,9);
+ if(effects.count!=1){
+  ++skips[1];
+  record(v,1,[NSString stringWithFormat:@"Tab native giữ nguyên | nền tìm thấy %lu | LEM thêm 0",(unsigned long)effects.count]);
+  return;
+ }
+ UIVisualEffectView*e=effects.firstObject;
+ if(!objc_getAssociatedObject(e,&kOldEffect)){
+  if(![e.effect isKindOfClass:UIBlurEffect.class]&&![e.effect isKindOfClass:NSClassFromString(@"UIGlassEffect")]){
+   ++skips[1];record(v,1,@"Tab nền không tương thích | LEM thêm 0");return;
+  }
+  UIVisualEffect*replacement=glass();
+  if(!replacement){++skips[1];return;}
+  objc_setAssociatedObject(e,&kOldEffect,e.effect?:NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  e.effect=replacement;
+  objc_setAssociatedObject(e,&kNewEffect,e.effect?:replacement,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ }
+ mark(e);
+ if(pureGlass){clearBG(v);cleanChrome(v,1);}
+ ++paint[1];record(v,1,@"Tab chỉnh 1 nền gốc | LEM thêm 0 | không viền phụ");
+}
+
 static void apply(UIView*v,NSInteger k){
+ if(k==1){return;} // tab work is exclusive to applyTab
  hits[k]++;
  if(!on(k)){skips[k]++;return;}
  BOOL outline=v.bounds.size.height>100;
@@ -221,7 +276,10 @@ static void walk(UIView*v,UIWindow*w,int depth){
  if(!v||budget--<=0||depth>50||v.hidden||v.alpha<0.03||own(v)||visual(v))return;
  visited++;
  if(!wordmark&&isLogo(v,w)){wordmark=v;logoRect=[v convertRect:v.bounds toView:w];}
- if(eligible(v)){NSInteger k=classify(v);if(k)apply(v,k);else recordMiss(v);}
+ if(eligible(v)){
+  if(tabRoot(v)&&!tabAncestor(v))applyTab(v);
+  else if(!tabInterior(v)){NSInteger k=classify(v);if(k)apply(v,k);else recordMiss(v);}
+ }
  for(UIView*c in [v.subviews copy])walk(c,w,depth+1);
 }
 static UIViewController *top(UIWindow*w){
@@ -239,11 +297,11 @@ static void scan(void){
    }
   }
   for(UIView*v in tracked.allObjects)if(!enabled||[objc_getAssociatedObject(v,&kStamp) unsignedIntegerValue]!=serial){restore(v);[tracked removeObject:v];}
-  NSMutableString*r=[NSMutableString stringWithFormat:@"LEM Glass 3.0 B5\nApp %@ | iOS %@ | Native %@ | %@\nDuyệt %lu views | Logo %@\n",NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,nativeOK?@"OK":@"NO",enabled?@"ON":@"OFF",(unsigned long)visited,wordmark?@"OK":@"MISS"];
+  NSMutableString*r=[NSMutableString stringWithFormat:@"LEM Glass 3.0 B6\nApp %@ | iOS %@ | Native %@ | %@\nDuyệt %lu views | Logo %@\n",NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,nativeOK?@"OK":@"NO",enabled?@"ON":@"OFF",(unsigned long)visited,wordmark?@"OK":@"MISS"];
   for(int k=1;k<=8;k++)[r appendFormat:@"%@: %lu/%lu phủ, %lu bỏ qua\n",cat(k),(unsigned long)paint[k],(unsigned long)hits[k],(unsigned long)skips[k]];
-  [r appendFormat:@"Chế độ kính: %@\n",pureGlass?@"Pure":@"Regular"];
+  [r appendFormat:@"Chế độ kính: %@ | Tab: native-only, không chèn thêm\n",pureGlass?@"Pure":@"Regular"];
   [r appendFormat:@"\n%@\n\nCHƯA NHẬN DIỆN (class + cha, không có nội dung cá nhân):\n%@",[records componentsJoinedByString:@"\n"],[unmatched componentsJoinedByString:@"\n"]];lastReport=[r copy];
- }@catch(NSException*e){lastReport=[NSString stringWithFormat:@"LEM Glass B5 | exception %@",e.name];NSLog(@"[LEMGlass] %@",e.name);}
+ }@catch(NSException*e){lastReport=[NSString stringWithFormat:@"LEM Glass B6 | exception %@",e.name];NSLog(@"[LEMGlass] %@",e.name);}
  busy=NO;
 }
 static void save(void){NSUserDefaults*d=NSUserDefaults.standardUserDefaults;[d setBool:enabled forKey:masterKey];[d setInteger:mask forKey:maskKey];[d setBool:pureGlass forKey:pureKey];}
@@ -256,7 +314,7 @@ static void afterMenu(UIWindow*w,BOOL reopen){
 static void openMenu(UIWindow*w){
  if(menuOpen||!w)return;UIViewController*v=top(w);if(!v||[v isKindOfClass:UIAlertController.class])return;
  scan();menuOpen=YES;
- UIAlertController*a=[UIAlertController alertControllerWithTitle:@"LEM Liquid Glass 3.0 • B5" message:@"Chạm logo Facebook hoặc giữ 3 ngón để mở. Hiệu ứng chỉ trên máy." preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController*a=[UIAlertController alertControllerWithTitle:@"LEM Liquid Glass 3.0 • B6" message:@"Chạm logo Facebook hoặc giữ 3 ngón để mở. Hiệu ứng chỉ trên máy." preferredStyle:UIAlertControllerStyleAlert];
  [a addAction:[UIAlertAction actionWithTitle:enabled?@"Tắt toàn bộ":@"Bật toàn bộ" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){enabled=!enabled;afterMenu(w,YES);}]];
  [a addAction:[UIAlertAction actionWithTitle:@"Bật tất cả vùng kính" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){enabled=YES;mask=255;afterMenu(w,YES);}]];
  [a addAction:[UIAlertAction actionWithTitle:pureGlass?@"✓ Kính trong tối đa":@"○ Kính trong tối đa" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){pureGlass=!pureGlass;afterMenu(w,YES);}]];
@@ -265,9 +323,9 @@ static void openMenu(UIWindow*w){
  [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:^(UIAlertAction*x){menuOpen=NO;}]];
  [v presentViewController:a animated:YES completion:nil];
 }
-@interface LEMGlassB5Gestures:NSObject<UIGestureRecognizerDelegate>
+@interface LEMGlassB6Gestures:NSObject<UIGestureRecognizerDelegate>
 @end
-@implementation LEMGlassB5Gestures
+@implementation LEMGlassB6Gestures
 -(BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldReceiveTouch:(UITouch*)touch{
  if(menuOpen)return NO;
  if([g isKindOfClass:UITapGestureRecognizer.class])return wordmark&&g.view==activeWindow&&CGRectContainsPoint(CGRectInset(logoRect,-5,-5),[touch locationInView:g.view]);
@@ -277,7 +335,7 @@ static void openMenu(UIWindow*w){
 -(void)tap:(UITapGestureRecognizer*)g{if(g.state==UIGestureRecognizerStateRecognized)openMenu((UIWindow*)g.view);}
 -(void)hold:(UILongPressGestureRecognizer*)g{if(g.state==UIGestureRecognizerStateBegan)openMenu((UIWindow*)g.view);}
 @end
-static LEMGlassB5Gestures*target;
+static LEMGlassB6Gestures*target;
 static void tick(void){
  scan();UIWindow*w=activeWindow;if(!w||objc_getAssociatedObject(w,&kGestures))return;
  UITapGestureRecognizer*t=[[UITapGestureRecognizer alloc]initWithTarget:target action:@selector(tap:)];
@@ -290,8 +348,8 @@ __attribute__((constructor))static void start(void){dispatch_async(dispatch_get_
  NSString*bid=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
  NSString*exe=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleExecutable"];
  if(!has(bid,@"com.facebook.facebook")&&![exe.lowercaseString isEqualToString:@"facebook"])return;
- nativeOK=NSClassFromString(@"UIGlassEffect")!=Nil;tracked=[NSHashTable weakObjectsHashTable];records=[NSMutableArray array];unmatched=[NSMutableArray array];target=[LEMGlassB5Gestures new];
+ nativeOK=NSClassFromString(@"UIGlassEffect")!=Nil;tracked=[NSHashTable weakObjectsHashTable];records=[NSMutableArray array];unmatched=[NSMutableArray array];target=[LEMGlassB6Gestures new];
  NSUserDefaults*d=NSUserDefaults.standardUserDefaults;enabled=[d objectForKey:masterKey]?[d boolForKey:masterKey]:YES;mask=[d objectForKey:maskKey]?[d integerForKey:maskKey]&255:255;
  pureGlass=[d objectForKey:pureKey]?[d boolForKey:pureKey]:YES;
- [NSTimer scheduledTimerWithTimeInterval:1.3 repeats:YES block:^(NSTimer*t){tick();}];NSLog(@"[LEMGlass] B5 loaded");
+ [NSTimer scheduledTimerWithTimeInterval:1.3 repeats:YES block:^(NSTimer*t){tick();}];NSLog(@"[LEMGlass] B6 loaded");
 });}
