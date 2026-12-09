@@ -178,12 +178,15 @@ static NSURL *ReelProgressiveURL(id item){
 @property(nonatomic,copy) NSString *pipStatus;
 @property(nonatomic) BOOL triedBackground;
 @property(nonatomic) BOOL didStartPiP;
+@property(nonatomic) float rateBeforePiP;
+@property(nonatomic) BOOL interrupted;
+@property(nonatomic,copy) NSString *lastPiPReport;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3.2" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3.3" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -279,6 +282,19 @@ static NSURL *ReelProgressiveURL(id item){
     [self.speedButton setTitle:p?[NSString stringWithFormat:@"%.2g×",p.rate>0?p.rate:1]:@"1×" forState:UIControlStateNormal];
     for(NSInteger i=101;i<=104;i++)((UIButton *)[self.panel.contentView viewWithTag:i]).enabled=p!=nil;
 }
+- (NSString *)viewerReport{
+    AVPlayer *p=self.nativeViewer.player;
+    AVPlayerItem *item=p.currentItem;
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
+    BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
+    return [NSString stringWithFormat:@"Beta 3.3\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@",
+        [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO"];
+}
+- (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
+    if(gesture.state!=UIGestureRecognizerStateBegan)return;
+    [self alert:self.nativeViewer?[self viewerReport]:self.lastPiPReport?:@"Beta 3.3: chưa thử PiP."];
+}
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     self.audioStatus=@"Chưa thiết lập";
@@ -333,6 +349,8 @@ static NSURL *ReelProgressiveURL(id item){
         [strong closePanel];
         AVPlayerViewController *viewer=[AVPlayerViewController new];
         viewer.player=[AVPlayer playerWithURL:fresh];
+        viewer.player.automaticallyWaitsToMinimizeStalling=YES;
+        strong.rateBeforePiP=0;strong.interrupted=NO;
         viewer.allowsPictureInPicturePlayback=YES;
         viewer.canStartPictureInPictureAutomaticallyFromInline=YES;
         strong.pipStatus=@"Chưa nhận delegate";strong.triedBackground=NO;strong.didStartPiP=NO;
@@ -353,10 +371,36 @@ static NSURL *ReelProgressiveURL(id item){
     [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
     [vc presentViewController:a animated:YES completion:nil];
 }
-- (void)playerViewControllerWillStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"WillStart";}}
-- (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"DidStart";}}
-- (void)playerViewController:(AVPlayerViewController *)vc failedToStartPictureInPictureWithError:(NSError *)error{if(vc==self.nativeViewer){self.viewerPiP=NO;self.didStartPiP=NO;self.pipStatus=[NSString stringWithFormat:@"%@ / %ld",error.domain,(long)error.code];}}
-- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=NO;if(!vc.presentingViewController){[vc.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}}}
+- (void)playerViewControllerWillStartPictureInPicture:(AVPlayerViewController *)vc{
+    if(vc!=self.nativeViewer)return;
+    self.viewerPiP=YES;self.pipStatus=@"WillStart";
+    self.rateBeforePiP=vc.player.rate;
+    self.interrupted=NO;
+}
+- (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)vc{
+    if(vc!=self.nativeViewer)return;
+    self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"DidStart";
+    AVPlayer *player=vc.player;AVPlayerItem *item=player.currentItem;
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    // Only resume a video which was actively playing immediately before PiP.
+    // No repeating play loop, no overriding a subsequent user pause or interruption.
+    if(self.rateBeforePiP>0 && !self.interrupted && item.status==AVPlayerItemStatusReadyToPlay &&
+        player.timeControlStatus==AVPlayerTimeControlStatusPaused &&
+        ![audio.category isEqualToString:AVAudioSessionCategoryPlayAndRecord] &&
+        ![audio.category isEqualToString:AVAudioSessionCategoryRecord]){
+        NSError *error=nil;
+        if([audio.category isEqualToString:AVAudioSessionCategoryPlayback]&&[audio setActive:YES error:&error]){
+            double d=CMTimeGetSeconds(item.duration),t=CMTimeGetSeconds(player.currentTime);
+            if(isfinite(t)&&(!isfinite(d)||t<d-.15)){
+                [player playImmediatelyAtRate:self.rateBeforePiP];
+                self.pipStatus=@"DidStart / resume once";
+            }
+        }else if(error)self.audioStatus=[NSString stringWithFormat:@"PiP activate lỗi %ld",(long)error.code];
+    }
+    self.lastPiPReport=[self viewerReport];
+}
+- (void)playerViewController:(AVPlayerViewController *)vc failedToStartPictureInPictureWithError:(NSError *)error{if(vc==self.nativeViewer){self.viewerPiP=NO;self.didStartPiP=NO;self.pipStatus=[NSString stringWithFormat:@"%@ / %ld",error.domain,(long)error.code];self.lastPiPReport=[self viewerReport];}}
+- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.lastPiPReport=[self viewerReport];self.viewerPiP=NO;if(!vc.presentingViewController){[vc.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}}}
 - (void)playerViewController:(AVPlayerViewController *)vc restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler{
     if(vc!=self.nativeViewer){completionHandler(NO);return;}
     if(vc.presentingViewController){completionHandler(YES);return;}
@@ -440,7 +484,7 @@ static NSURL *ReelProgressiveURL(id item){
 }
 - (void)tick{
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(self.nativeViewer){if(self.viewerPiP||self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}
+    if(self.nativeViewer){if(self.viewerPiP){self.lastPiPReport=[self viewerReport];return;}if(self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}
     UIWindow *w=ActiveWindow();
     UIView *host=w?BestReelHost(w):nil;
     if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];self.host=nil;return;}
@@ -463,7 +507,7 @@ static NSURL *ReelProgressiveURL(id item){
     self.button.frame=CGRectMake(pos.x,pos.y,38,38);
     self.button.hidden=self.pending||self.controller.isPictureInPictureActive;
     [host bringSubviewToFront:self.button];
-    if(!self.proButton){self.proButton=[self control:@"PRO" action:@selector(toggle:)];self.proButton.accessibilityLabel=@"Reels Pro điều khiển video";}
+    if(!self.proButton){self.proButton=[self control:@"PRO" action:@selector(toggle:)];self.proButton.accessibilityLabel=@"Reels Pro điều khiển video";UILongPressGestureRecognizer *report=[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(showPiPReport:)];report.minimumPressDuration=.6;[self.proButton addGestureRecognizer:report];}
     if(self.proButton.superview!=host){[self.proButton removeFromSuperview];[host addSubview:self.proButton];}
     self.proButton.frame=CGRectMake(pos.x+44,pos.y,48,38);
     self.proButton.hidden=self.button.hidden;
@@ -526,6 +570,7 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager closePanel];}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerBackground];}];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan&&gManager.nativeViewer){gManager.interrupted=YES;gManager.lastPiPReport=[gManager viewerReport];}}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[gManager viewerForeground];});}];
     });
 }
