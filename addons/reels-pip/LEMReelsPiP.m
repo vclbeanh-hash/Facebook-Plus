@@ -218,7 +218,7 @@ static BOOL PauseCurrentReel(id playback){
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.1" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -320,12 +320,12 @@ static BOOL PauseCurrentReel(id playback){
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 4\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@",
+    return [NSString stringWithFormat:@"Beta 4.1\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@",
         [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.1: chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -343,6 +343,29 @@ static BOOL PauseCurrentReel(id playback){
         self.changedAudio=YES;
     }
     self.audioStatus=[audio setActive:YES error:&error]?@"Playback OK":[NSString stringWithFormat:@"Activate lỗi %ld",(long)error.code];
+}
+- (BOOL)recheckPiPAudio{
+    if(self.interrupted)return NO;
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    NSString *category=audio.category;
+    NSError *error=nil;
+    // One transition-time correction, only for our explicitly requested player.
+    // Never override recording, calls or other audio categories.
+    if([category isEqualToString:AVAudioSessionCategoryAmbient]||
+       [category isEqualToString:AVAudioSessionCategorySoloAmbient]){
+        NSString *priorMode=audio.mode;
+        AVAudioSessionCategoryOptions priorOptions=audio.categoryOptions;
+        if(![audio setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:&error]){
+            self.audioStatus=[NSString stringWithFormat:@"PiP category lỗi %ld",(long)error.code];return NO;
+        }
+        self.priorCategory=category;self.priorMode=priorMode;self.priorOptions=priorOptions;
+        self.changedAudio=YES;
+    }else if(![category isEqualToString:AVAudioSessionCategoryPlayback]){
+        self.audioStatus=@"PiP audio: giữ phiên khác của ứng dụng";return NO;
+    }
+    BOOL active=[audio setActive:YES error:&error];
+    self.audioStatus=active?@"PiP Playback OK":[NSString stringWithFormat:@"PiP activate lỗi %ld",(long)error.code];
+    return active;
 }
 - (void)restoreViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -411,23 +434,16 @@ static BOOL PauseCurrentReel(id playback){
 }
 - (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)vc{
     if(vc!=self.nativeViewer)return;
-    self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"DidStart";
+    self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"Native DidStart";
     AVPlayer *player=vc.player;AVPlayerItem *item=player.currentItem;
-    AVAudioSession *audio=AVAudioSession.sharedInstance;
-    // Only resume a video which was actively playing immediately before PiP.
-    // No repeating play loop, no overriding a subsequent user pause or interruption.
-    if(self.rateBeforePiP>0 && !self.interrupted && item.status==AVPlayerItemStatusReadyToPlay &&
-        player.timeControlStatus==AVPlayerTimeControlStatusPaused &&
-        ![audio.category isEqualToString:AVAudioSessionCategoryPlayAndRecord] &&
-        ![audio.category isEqualToString:AVAudioSessionCategoryRecord]){
-        NSError *error=nil;
-        if([audio.category isEqualToString:AVAudioSessionCategoryPlayback]&&[audio setActive:YES error:&error]){
-            double d=CMTimeGetSeconds(item.duration),t=CMTimeGetSeconds(player.currentTime);
-            if(isfinite(t)&&(!isfinite(d)||t<d-.15)){
-                [player playImmediatelyAtRate:self.rateBeforePiP];
-                self.pipStatus=@"DidStart / resume once";
-            }
-        }else if(error)self.audioStatus=[NSString stringWithFormat:@"PiP activate lỗi %ld",(long)error.code];
+    BOOL audioOK=[self recheckPiPAudio];
+    if(audioOK&&self.rateBeforePiP>0&&!self.interrupted&&item.status==AVPlayerItemStatusReadyToPlay&&
+        player.timeControlStatus==AVPlayerTimeControlStatusPaused){
+        double d=CMTimeGetSeconds(item.duration),t=CMTimeGetSeconds(player.currentTime);
+        if(isfinite(t)&&(!isfinite(d)||t<d-.15)){
+            [player playImmediatelyAtRate:self.rateBeforePiP];
+            self.pipStatus=@"Native DidStart / resume once";
+        }
     }
     self.lastPiPReport=[self viewerReport];
 }
@@ -612,7 +628,8 @@ static BOOL PauseCurrentReel(id playback){
         if([NSStringFromClass(v.class) containsString:@"ShortsViewerOverlay"]){overlay=v;break;}
     if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
     [self closePanel];
-    self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;
+    self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;self.inlineRateBeforePiP=0;
+    self.lastPiPReport=@"Beta 4.1 • Direct PiP: đang mở luồng video.";
     [self prepareViewerAudio];
     self.inlinePlayer=[AVPlayer playerWithURL:url];
     self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
@@ -646,6 +663,7 @@ static BOOL PauseCurrentReel(id playback){
     [self.inlinePlayer play];[self waitForInlinePiP:p];
 }
 - (void)openInlinePiP{
+    self.lastPiPReport=@"Beta 4.1 • Direct PiP: đã nhấn nút, chưa mở player.";
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     NSString *report=nil;id playback=ReelPlayback(host,&report);
     id item=SafeGet(playback,@"currentVideoPlaybackItem");
@@ -653,9 +671,10 @@ static BOOL PauseCurrentReel(id playback){
         [self alert:[NSString stringWithFormat:@"Không có luồng HD/SD tương thích.\n%@",report?:@""]];return;
     }
     if(PauseCurrentReel(playback)){[self startInlineForHost:host playback:playback item:item];return;}
+    self.lastPiPReport=@"Beta 4.1 • Direct PiP: chờ xác nhận đã tạm dừng Reel gốc.";
     // If a safe pause API is absent, ask the user to pause the original Reel.
     UIViewController *vc=Presenter(w);if(!vc||vc.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"PiP trực tiếp • Beta 4" message:@"Hãy tạm dừng Reel gốc trước để tránh hai luồng âm thanh. Nếu đã tạm dừng, chọn tiếp tục." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"PiP trực tiếp • Beta 4.1" message:@"Hãy tạm dừng Reel gốc trước để tránh hai luồng âm thanh. Nếu đã tạm dừng, chọn tiếp tục." preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf=self;__weak UIView *weakHost=host;__weak id weakPlayback=playback;__weak id weakItem=item;
     [a addAction:[UIAlertAction actionWithTitle:@"Đã tạm dừng, mở PiP" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         if(weakHost&&weakPlayback&&weakItem)[weakSelf startInlineForHost:weakHost playback:weakPlayback item:weakItem];
@@ -695,7 +714,7 @@ static BOOL PauseCurrentReel(id playback){
     });
 }
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)p{
-    if(p==self.controller&&self.inlinePlayer){self.inlineRateBeforePiP=self.inlinePlayer.rate;self.pipStatus=@"Inline WillStart";}
+    if(p==self.controller&&self.inlinePlayer){if(self.inlinePlayer.rate>0)self.inlineRateBeforePiP=self.inlinePlayer.rate;self.pipStatus=@"Inline WillStart";}
 }
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)p{
     if(p!=self.controller)return;
@@ -703,8 +722,8 @@ static BOOL PauseCurrentReel(id playback){
     if(self.inlinePlayer){
         self.inlineStarted=YES;self.inlinePlaceholder.hidden=NO;self.pipStatus=@"Inline DidStart";
         AVPlayer *player=self.inlinePlayer;
-        AVAudioSession *audio=AVAudioSession.sharedInstance;
-        if(self.inlineRateBeforePiP>0&&!self.interrupted&&player.currentItem.status==AVPlayerItemStatusReadyToPlay&&player.timeControlStatus==AVPlayerTimeControlStatusPaused&&[audio.category isEqualToString:AVAudioSessionCategoryPlayback]&&[audio setActive:YES error:NULL]){
+        BOOL audioOK=[self recheckPiPAudio];
+        if(audioOK&&self.inlineRateBeforePiP>0&&!self.interrupted&&player.currentItem.status==AVPlayerItemStatusReadyToPlay&&player.timeControlStatus==AVPlayerTimeControlStatusPaused){
             double d=CMTimeGetSeconds(player.currentItem.duration),t=CMTimeGetSeconds(player.currentTime);
             if(isfinite(t)&&(!isfinite(d)||t<d-.15))[player playImmediatelyAtRate:self.inlineRateBeforePiP];
         }
