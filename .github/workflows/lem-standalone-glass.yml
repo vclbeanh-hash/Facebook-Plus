@@ -1,4 +1,4 @@
-name: Build standalone LEM Glass 3 Beta 4
+name: Build standalone LEM Glass 3 Beta 5
 on:
   push:
     branches: [lem-standalone-glass3-beta1]
@@ -16,12 +16,12 @@ jobs:
           xcodebuild -version
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           mkdir -p dist
-          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=26.0 -fobjc-arc -fblocks -Os -dynamiclib standalone-glass/LEMGlass.m -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -Wl,-install_name,@rpath/LEMLiquidGlass3-Beta4.dylib -o dist/LEMLiquidGlass3-Beta4.dylib
-          codesign -f -s - dist/LEMLiquidGlass3-Beta4.dylib
-          file dist/LEMLiquidGlass3-Beta4.dylib
-          xcrun otool -l dist/LEMLiquidGlass3-Beta4.dylib | grep -A5 LC_BUILD_VERSION
+          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=26.0 -fobjc-arc -fblocks -Os -dynamiclib standalone-glass/LEMGlass.m -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -Wl,-install_name,@rpath/LEMLiquidGlass3-Beta5.dylib -o dist/LEMLiquidGlass3-Beta5.dylib
+          codesign -f -s - dist/LEMLiquidGlass3-Beta5.dylib
+          file dist/LEMLiquidGlass3-Beta5.dylib
+          xcrun otool -l dist/LEMLiquidGlass3-Beta5.dylib | grep -A5 LC_BUILD_VERSION
       - uses: actions/upload-artifact@v4
         with:
-          name: LEMLiquidGlass3-Beta4
-          path: dist/LEMLiquidGlass3-Beta4.dylib
+          name: LEMLiquidGlass3-Beta5
+          path: dist/LEMLiquidGlass3-Beta5.dylib
           if-no-files-found: error

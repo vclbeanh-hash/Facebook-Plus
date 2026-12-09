@@ -1,11 +1,11 @@
-// LEM Liquid Glass standalone B4 — local cosmetic changes only.
+// LEM Liquid Glass standalone B5 — local cosmetic changes only.
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 static char kGlass,kOldBG,kOldEffect,kNewEffect,kRim,kGestures,kStamp;
-static BOOL enabled=YES, nativeOK=NO, busy=NO, menuOpen=NO;
+static BOOL enabled=YES, nativeOK=NO, busy=NO, menuOpen=NO, pureGlass=YES;
 static NSUInteger mask=255,serial=0,visited=0;
 static NSInteger budget;
 static NSHashTable<UIView *> *tracked;
@@ -17,6 +17,7 @@ static CGRect logoRect;
 static __weak UIWindow *activeWindow;
 static NSString *const masterKey=@"LEMGlassStandaloneB4Enabled";
 static NSString *const maskKey=@"LEMGlassStandaloneB4Mask";
+static NSString *const pureKey=@"LEMGlassStandalonePure";
 static NSString *cat(NSInteger k){
  switch(k){case 1:return @"Tab Bar";case 2:return @"Header & tìm kiếm";case 3:return @"Bình luận";case 4:return @"Video & Reels";case 5:return @"Tin / Story";case 6:return @"Feed & đăng bài";case 7:return @"Menu & thông báo";case 8:return @"Trang cá nhân";default:return @"Không rõ";}
 }
@@ -103,7 +104,7 @@ static NSInteger classify(UIView*v){
 }
 static UIVisualEffect *glass(void){
  if(!nativeOK)return nil;
- if(@available(iOS 26.0,*)){UIGlassEffect*e=[UIGlassEffect effectWithStyle:UIGlassEffectStyleClear];e.interactive=YES;return e;}
+ if(@available(iOS 26.0,*)){UIGlassEffect*e=[UIGlassEffect effectWithStyle:(pureGlass?UIGlassEffectStyleClear:UIGlassEffectStyleRegular)];e.interactive=YES;return e;}
  return nil;
 }
 static BOOL hasGlass(UIView*v,int depth){
@@ -139,9 +140,27 @@ static void clearBG(UIView*v){
  if(![v.backgroundColor isEqual:UIColor.clearColor])v.backgroundColor=UIColor.clearColor;
  mark(v);
 }
+// Only clear neutral decorative fills inside known chrome. Never clear media,
+ // button content, selected accent colors or arbitrary feed backgrounds.
+static void clearChromeBacking(UIView*v,UIView*root,int depth){
+ if(!pureGlass||depth<=0)return;
+ for(UIView*c in v.subviews){
+  if(c.hidden||own(c)||visual(c)||media(c)||[c isKindOfClass:UIControl.class]||[c isKindOfClass:UILabel.class]||[c isKindOfClass:UITextField.class]||[c isKindOfClass:UITextView.class])continue;
+  NSString*n=cn(c);
+  BOOL decor=any(n,@[@"background",@"backdrop",@"material",@"backingview",@"itemstackview"]);
+  if(!decor||c.bounds.size.width<root.bounds.size.width*0.78||c.bounds.size.height<root.bounds.size.height*0.60)continue;
+  UIColor*bg=c.backgroundColor;
+  CGFloat r=0,g=0,b=0,a=0,white=0;
+  UIColor*resolved=[bg resolvedColorWithTraitCollection:c.traitCollection];
+  BOOL neutral=([resolved getRed:&r green:&g blue:&b alpha:&a]&&MAX(r,MAX(g,b))-MIN(r,MIN(g,b))<0.07&&a>0.03)||([resolved getWhite:&white alpha:&a]&&a>0.03);
+  if(neutral||objc_getAssociatedObject(c,&kOldBG))clearBG(c);
+  clearChromeBacking(c,root,depth-1);
+ }
+}
+static void cleanChrome(UIView*v,NSInteger k){if(k==1||k==2)clearChromeBacking(v,v,3);}
 static void rim(UIView*v){
  CALayer*r=objc_getAssociatedObject(v,&kRim);
- if(!r){r=[CALayer layer];r.borderWidth=0.65;r.borderColor=[UIColor colorWithWhite:1 alpha:0.30].CGColor;[v.layer addSublayer:r];objc_setAssociatedObject(v,&kRim,r,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+ if(!r){r=[CALayer layer];r.borderWidth=pureGlass?0.45:0.65;r.borderColor=[UIColor colorWithWhite:1 alpha:pureGlass?0.24:0.30].CGColor;[v.layer addSublayer:r];objc_setAssociatedObject(v,&kRim,r,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
  [CATransaction begin];[CATransaction setDisableActions:YES];r.frame=CGRectInset(v.bounds,0.75,0.75);r.cornerRadius=MAX(10,MIN(25,v.layer.cornerRadius>0?v.layer.cornerRadius:v.bounds.size.height/2));[CATransaction commit];
  mark(v);
 }
@@ -162,19 +181,22 @@ static void apply(UIView*v,NSInteger k){
  UIVisualEffectView*old=findBG(v,3);
  if(old){
   id prior=objc_getAssociatedObject(old,&kOldEffect);
-  if(prior){mark(old);clearBG(v);rim(v);paint[k]++;record(v,k,@"native thay nền");return;}
-  if(@available(iOS 26.0,*)){if([old.effect isKindOfClass:UIGlassEffect.class]){skips[k]++;record(v,k,@"native có sẵn");return;}}
+  if(prior){mark(old);clearBG(v);cleanChrome(v,k);rim(v);paint[k]++;record(v,k,@"native thay nền");return;}
+  if(@available(iOS 26.0,*)){if([old.effect isKindOfClass:UIGlassEffect.class]){
+   if(pureGlass&&(k==1||k==2)){UIVisualEffect*e=glass();if(e){objc_setAssociatedObject(old,&kOldEffect,old.effect,OBJC_ASSOCIATION_RETAIN_NONATOMIC);old.effect=e;objc_setAssociatedObject(old,&kNewEffect,old.effect?:e,OBJC_ASSOCIATION_RETAIN_NONATOMIC);mark(old);clearBG(v);cleanChrome(v,k);rim(v);paint[k]++;record(v,k,@"native trong thay thế");return;}}
+   skips[k]++;record(v,k,@"native có sẵn");return;
+  }}
   if([old.effect isKindOfClass:UIBlurEffect.class]){
    UIVisualEffect*e=glass();if(e){
     objc_setAssociatedObject(old,&kOldEffect,old.effect?:NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     old.effect=e;objc_setAssociatedObject(old,&kNewEffect,old.effect?:e,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    mark(old);clearBG(v);rim(v);paint[k]++;record(v,k,@"thay blur");return;
+    mark(old);clearBG(v);cleanChrome(v,k);rim(v);paint[k]++;record(v,k,@"thay blur");return;
    }
   }
   skips[k]++;record(v,k,@"nền không tương thích");return;
  }
  UIVisualEffectView*g=objc_getAssociatedObject(v,&kGlass);
- if(!g&&hasGlass(v,3)){if(k==1&&has(cn(v),@"fbfloatingtabbar")&&![v isKindOfClass:UIControl.class]){clearBG(v);rim(v);paint[k]++;record(v,k,@"giữ kính con, làm trong nền cha");return;}skips[k]++;record(v,k,@"lớp kính con");return;}
+ if(!g&&hasGlass(v,3)){if(k==1&&has(cn(v),@"fbfloatingtabbar")&&![v isKindOfClass:UIControl.class]){clearBG(v);cleanChrome(v,k);rim(v);paint[k]++;record(v,k,@"giữ kính con, làm trong nền cha");return;}skips[k]++;record(v,k,@"lớp kính con");return;}
  if(!g){UIVisualEffect*e=glass();if(!e)return;
   g=[[UIVisualEffectView alloc]initWithEffect:e];g.userInteractionEnabled=NO;g.accessibilityElementsHidden=YES;
   g.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
@@ -184,7 +206,7 @@ static void apply(UIView*v,NSInteger k){
  if(g.superview!=v)[v insertSubview:g atIndex:0];
  g.frame=CGRectInset(v.bounds,1,1);
  g.layer.cornerRadius=MIN(k==3?30:26,g.bounds.size.height/2);
- clearBG(v);rim(v);paint[k]++;record(v,k,@"native mới");
+ clearBG(v);cleanChrome(v,k);rim(v);paint[k]++;record(v,k,@"native mới");
 }
 static BOOL isLogo(UIView*v,UIWindow*w){
  CGRect r=[v convertRect:v.bounds toView:w];CGSize z=r.size;
@@ -217,13 +239,14 @@ static void scan(void){
    }
   }
   for(UIView*v in tracked.allObjects)if(!enabled||[objc_getAssociatedObject(v,&kStamp) unsignedIntegerValue]!=serial){restore(v);[tracked removeObject:v];}
-  NSMutableString*r=[NSMutableString stringWithFormat:@"LEM Glass 3.0 B4\nApp %@ | iOS %@ | Native %@ | %@\nDuyệt %lu views | Logo %@\n",NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,nativeOK?@"OK":@"NO",enabled?@"ON":@"OFF",(unsigned long)visited,wordmark?@"OK":@"MISS"];
+  NSMutableString*r=[NSMutableString stringWithFormat:@"LEM Glass 3.0 B5\nApp %@ | iOS %@ | Native %@ | %@\nDuyệt %lu views | Logo %@\n",NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,nativeOK?@"OK":@"NO",enabled?@"ON":@"OFF",(unsigned long)visited,wordmark?@"OK":@"MISS"];
   for(int k=1;k<=8;k++)[r appendFormat:@"%@: %lu/%lu phủ, %lu bỏ qua\n",cat(k),(unsigned long)paint[k],(unsigned long)hits[k],(unsigned long)skips[k]];
+  [r appendFormat:@"Chế độ kính: %@\n",pureGlass?@"Pure":@"Regular"];
   [r appendFormat:@"\n%@\n\nCHƯA NHẬN DIỆN (class + cha, không có nội dung cá nhân):\n%@",[records componentsJoinedByString:@"\n"],[unmatched componentsJoinedByString:@"\n"]];lastReport=[r copy];
- }@catch(NSException*e){lastReport=[NSString stringWithFormat:@"LEM Glass B4 | exception %@",e.name];NSLog(@"[LEMGlass] %@",e.name);}
+ }@catch(NSException*e){lastReport=[NSString stringWithFormat:@"LEM Glass B5 | exception %@",e.name];NSLog(@"[LEMGlass] %@",e.name);}
  busy=NO;
 }
-static void save(void){NSUserDefaults*d=NSUserDefaults.standardUserDefaults;[d setBool:enabled forKey:masterKey];[d setInteger:mask forKey:maskKey];}
+static void save(void){NSUserDefaults*d=NSUserDefaults.standardUserDefaults;[d setBool:enabled forKey:masterKey];[d setInteger:mask forKey:maskKey];[d setBool:pureGlass forKey:pureKey];}
 static void reset(void){for(UIView*v in tracked.allObjects)restore(v);[tracked removeAllObjects];}
 static void openMenu(UIWindow*w);
 static void afterMenu(UIWindow*w,BOOL reopen){
@@ -233,17 +256,18 @@ static void afterMenu(UIWindow*w,BOOL reopen){
 static void openMenu(UIWindow*w){
  if(menuOpen||!w)return;UIViewController*v=top(w);if(!v||[v isKindOfClass:UIAlertController.class])return;
  scan();menuOpen=YES;
- UIAlertController*a=[UIAlertController alertControllerWithTitle:@"LEM Liquid Glass 3.0 • B4" message:@"Chạm logo Facebook hoặc giữ 3 ngón để mở. Hiệu ứng chỉ trên máy." preferredStyle:UIAlertControllerStyleAlert];
+ UIAlertController*a=[UIAlertController alertControllerWithTitle:@"LEM Liquid Glass 3.0 • B5" message:@"Chạm logo Facebook hoặc giữ 3 ngón để mở. Hiệu ứng chỉ trên máy." preferredStyle:UIAlertControllerStyleAlert];
  [a addAction:[UIAlertAction actionWithTitle:enabled?@"Tắt toàn bộ":@"Bật toàn bộ" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){enabled=!enabled;afterMenu(w,YES);}]];
  [a addAction:[UIAlertAction actionWithTitle:@"Bật tất cả vùng kính" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){enabled=YES;mask=255;afterMenu(w,YES);}]];
+ [a addAction:[UIAlertAction actionWithTitle:pureGlass?@"✓ Kính trong tối đa":@"○ Kính trong tối đa" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){pureGlass=!pureGlass;afterMenu(w,YES);}]];
  for(NSInteger k=1;k<=8;k++){NSString*t=[NSString stringWithFormat:@"%@ %@",(mask&(1UL<<(k-1)))?@"✓":@"○",cat(k)];[a addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){mask^=1UL<<(k-1);afterMenu(w,YES);}]];}
  [a addAction:[UIAlertAction actionWithTitle:@"Chẩn đoán & sao chép" style:UIAlertActionStyleDefault handler:^(UIAlertAction*x){menuOpen=NO;scan();NSString*r=lastReport?:@"Không có dữ liệu";UIPasteboard.generalPasteboard.string=r;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{UIViewController*vc=top(w);if(!vc||[vc isKindOfClass:UIAlertController.class])return;UIAlertController*b=[UIAlertController alertControllerWithTitle:@"Đã sao chép chẩn đoán" message:[[r componentsSeparatedByString:@"\n\n"] firstObject] preferredStyle:UIAlertControllerStyleAlert];[b addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];[vc presentViewController:b animated:YES completion:nil];});}]];
  [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:^(UIAlertAction*x){menuOpen=NO;}]];
  [v presentViewController:a animated:YES completion:nil];
 }
-@interface LEMGlassB4Gestures:NSObject<UIGestureRecognizerDelegate>
+@interface LEMGlassB5Gestures:NSObject<UIGestureRecognizerDelegate>
 @end
-@implementation LEMGlassB4Gestures
+@implementation LEMGlassB5Gestures
 -(BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldReceiveTouch:(UITouch*)touch{
  if(menuOpen)return NO;
  if([g isKindOfClass:UITapGestureRecognizer.class])return wordmark&&g.view==activeWindow&&CGRectContainsPoint(CGRectInset(logoRect,-5,-5),[touch locationInView:g.view]);
@@ -253,7 +277,7 @@ static void openMenu(UIWindow*w){
 -(void)tap:(UITapGestureRecognizer*)g{if(g.state==UIGestureRecognizerStateRecognized)openMenu((UIWindow*)g.view);}
 -(void)hold:(UILongPressGestureRecognizer*)g{if(g.state==UIGestureRecognizerStateBegan)openMenu((UIWindow*)g.view);}
 @end
-static LEMGlassB4Gestures*target;
+static LEMGlassB5Gestures*target;
 static void tick(void){
  scan();UIWindow*w=activeWindow;if(!w||objc_getAssociatedObject(w,&kGestures))return;
  UITapGestureRecognizer*t=[[UITapGestureRecognizer alloc]initWithTarget:target action:@selector(tap:)];
@@ -266,7 +290,8 @@ __attribute__((constructor))static void start(void){dispatch_async(dispatch_get_
  NSString*bid=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
  NSString*exe=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleExecutable"];
  if(!has(bid,@"com.facebook.facebook")&&![exe.lowercaseString isEqualToString:@"facebook"])return;
- nativeOK=NSClassFromString(@"UIGlassEffect")!=Nil;tracked=[NSHashTable weakObjectsHashTable];records=[NSMutableArray array];unmatched=[NSMutableArray array];target=[LEMGlassB4Gestures new];
+ nativeOK=NSClassFromString(@"UIGlassEffect")!=Nil;tracked=[NSHashTable weakObjectsHashTable];records=[NSMutableArray array];unmatched=[NSMutableArray array];target=[LEMGlassB5Gestures new];
  NSUserDefaults*d=NSUserDefaults.standardUserDefaults;enabled=[d objectForKey:masterKey]?[d boolForKey:masterKey]:YES;mask=[d objectForKey:maskKey]?[d integerForKey:maskKey]&255:255;
- [NSTimer scheduledTimerWithTimeInterval:1.3 repeats:YES block:^(NSTimer*t){tick();}];NSLog(@"[LEMGlass] B4 loaded");
+ pureGlass=[d objectForKey:pureKey]?[d boolForKey:pureKey]:YES;
+ [NSTimer scheduledTimerWithTimeInterval:1.3 repeats:YES block:^(NSTimer*t){tick();}];NSLog(@"[LEMGlass] B5 loaded");
 });}
