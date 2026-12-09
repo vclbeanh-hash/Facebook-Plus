@@ -15,7 +15,7 @@ jobs:
         run: |
           set -eux
           mkdir -p out
-          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.1 -fobjc-arc -dynamiclib -Os -Wall -Wextra -install_name @rpath/LEMReelsPiP.dylib -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore addons/reels-pip/LEMReelsPiP.m -o out/LEMReelsPiP.dylib
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.1 -fobjc-arc -dynamiclib -Os -Wall -Wextra -install_name @rpath/LEMReelsPiP.dylib -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework CoreMedia addons/reels-pip/LEMReelsPiP.m -o out/LEMReelsPiP.dylib
           codesign --force --sign - out/LEMReelsPiP.dylib
           file out/LEMReelsPiP.dylib
           xcrun lipo -archs out/LEMReelsPiP.dylib
