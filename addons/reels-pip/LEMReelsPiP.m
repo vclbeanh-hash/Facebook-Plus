@@ -6,7 +6,74 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdint.h>
+#import <stdatomic.h>
 
+// Scoped media session policy for a user-requested inline PiP only.
+// Never deny activation/deactivation, calls, recording or interruptions.
+static atomic_bool lemPiPAudioPolicy;
+static atomic_uint lemAmbientRequests,lemAmbientKept,lemDeactivateRequests;
+static BOOL IsAmbient(NSString *category){
+    return [category isEqualToString:AVAudioSessionCategoryAmbient]||[category isEqualToString:AVAudioSessionCategorySoloAmbient];
+}
+static BOOL PreservePlayback(AVAudioSession *audio,NSString *requested){
+    if(!atomic_load(&lemPiPAudioPolicy))return NO;
+    if(!IsAmbient(requested)){
+        if(![requested isEqualToString:AVAudioSessionCategoryPlayback])atomic_store(&lemPiPAudioPolicy,false);
+        return NO;
+    }
+    atomic_fetch_add(&lemAmbientRequests,1);
+    if(![audio.category isEqualToString:AVAudioSessionCategoryPlayback])return NO;
+    atomic_fetch_add(&lemAmbientKept,1);
+    return YES;
+}
+typedef BOOL (*LEMCategoryIMP)(id,SEL,NSString *,NSError **);
+typedef BOOL (*LEMCategoryOptionsIMP)(id,SEL,NSString *,AVAudioSessionCategoryOptions,NSError **);
+typedef BOOL (*LEMCategoryModeIMP)(id,SEL,NSString *,NSString *,AVAudioSessionCategoryOptions,NSError **);
+typedef BOOL (*LEMActiveIMP)(id,SEL,BOOL,NSError **);
+typedef BOOL (*LEMActiveOptionsIMP)(id,SEL,BOOL,AVAudioSessionSetActiveOptions,NSError **);
+static LEMCategoryIMP oldCat;
+static LEMCategoryOptionsIMP oldCatOpt;
+static LEMCategoryModeIMP oldCatMode;
+static LEMActiveIMP oldActive;
+static LEMActiveOptionsIMP oldActiveOpt;
+static BOOL CatGuard(id obj,SEL cmd,NSString *category,NSError **error){
+    if(PreservePlayback(obj,category)){if(error)*error=nil;return YES;}
+    return oldCat(obj,cmd,category,error);
+}
+static BOOL CatOptGuard(id obj,SEL cmd,NSString *category,AVAudioSessionCategoryOptions options,NSError **error){
+    if(PreservePlayback(obj,category)){if(error)*error=nil;return YES;}
+    return oldCatOpt(obj,cmd,category,options,error);
+}
+static BOOL CatModeGuard(id obj,SEL cmd,NSString *category,NSString *mode,AVAudioSessionCategoryOptions options,NSError **error){
+    if(PreservePlayback(obj,category)){if(error)*error=nil;return YES;}
+    return oldCatMode(obj,cmd,category,mode,options,error);
+}
+static BOOL ActiveProbe(id obj,SEL cmd,BOOL active,NSError **error){
+    if(!active&&atomic_load(&lemPiPAudioPolicy))atomic_fetch_add(&lemDeactivateRequests,1);
+    return oldActive(obj,cmd,active,error);
+}
+static BOOL ActiveOptProbe(id obj,SEL cmd,BOOL active,AVAudioSessionSetActiveOptions options,NSError **error){
+    if(!active&&atomic_load(&lemPiPAudioPolicy))atomic_fetch_add(&lemDeactivateRequests,1);
+    return oldActiveOpt(obj,cmd,active,options,error);
+}
+static IMP InstallAudioMethod(Class cls,SEL sel,IMP replacement,unsigned int argc){
+    Method m=class_getInstanceMethod(cls,sel);
+    if(!m||method_getNumberOfArguments(m)!=argc)return NULL;
+    char ret[16]={0};method_getReturnType(m,ret,sizeof(ret));
+    if(ret[0]!='B'&&ret[0]!='c')return NULL;
+    IMP previous=method_getImplementation(m);
+    if(!previous||previous==replacement)return NULL;
+    if(!class_addMethod(cls,sel,replacement,method_getTypeEncoding(m)))method_setImplementation(m,replacement);
+    return previous;
+}
+static void InstallAudioPolicy(void){
+    Class cls=AVAudioSession.class;
+    oldCat=(LEMCategoryIMP)InstallAudioMethod(cls,@selector(setCategory:error:),(IMP)CatGuard,4);
+    oldCatOpt=(LEMCategoryOptionsIMP)InstallAudioMethod(cls,@selector(setCategory:withOptions:error:),(IMP)CatOptGuard,5);
+    oldCatMode=(LEMCategoryModeIMP)InstallAudioMethod(cls,@selector(setCategory:mode:options:error:),(IMP)CatModeGuard,6);
+    oldActive=(LEMActiveIMP)InstallAudioMethod(cls,@selector(setActive:error:),(IMP)ActiveProbe,4);
+    oldActiveOpt=(LEMActiveOptionsIMP)InstallAudioMethod(cls,@selector(setActive:withOptions:error:),(IMP)ActiveOptProbe,5);
+}
 static const NSInteger kPiPTag=0x4C504950;
 static const NSUInteger kMaxViews=3000;
 static BOOL Visible(UIView *v, UIWindow *w){
@@ -342,7 +409,7 @@ static NSString *PauseDiagnostic(id playback){
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.6" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.7" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -444,12 +511,12 @@ static NSString *PauseDiagnostic(id playback){
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 4.6\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\n%@",
-        [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO",self.backgroundReport?:@"Home: chưa thử"];
+    return [NSString stringWithFormat:@"Beta 4.7\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\nAudio guard: %u/%u • Deactivate: %u\n%@",
+        [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO",atomic_load(&lemAmbientKept),atomic_load(&lemAmbientRequests),atomic_load(&lemDeactivateRequests),self.backgroundReport?:@"Home: chưa thử"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.6: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.7: chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -754,6 +821,7 @@ static NSString *PauseDiagnostic(id playback){
 - (void)clearInline{
     if(!self.inlinePlayer&&!self.inlineSurface)return;
     self.lastPiPReport=[self viewerReport];
+    atomic_store(&lemPiPAudioPolicy,false);
     [self.inlinePlayer pause];
     self.inlineSurface.videoLayer.player=nil;
     [self.inlinePlaceholder removeFromSuperview];
@@ -811,7 +879,7 @@ static NSString *PauseDiagnostic(id playback){
     if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
     [self closePanel];
     self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;self.inlineRateBeforePiP=0;
-    self.lastPiPReport=@"Beta 4.6 • Direct PiP: đang mở luồng video.";
+    self.lastPiPReport=@"Beta 4.7 • Direct PiP: đang mở luồng video.";
     [self prepareViewerAudio];
     self.inlinePlayer=[AVPlayer playerWithURL:url];
     self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
@@ -835,7 +903,7 @@ static NSString *PauseDiagnostic(id playback){
     [self.inlinePlayer play];[self waitForInlinePiP:p];
 }
 - (void)openInlinePiP{
-    self.lastPiPReport=@"Beta 4.6 • Direct PiP: đã nhấn nút, chưa mở player.";
+    self.lastPiPReport=@"Beta 4.7 • Direct PiP: đã nhấn nút, chưa mở player.";
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     NSString *report=nil;id playback=ReelPlayback(host,&report);
     id item=SafeGet(playback,@"currentVideoPlaybackItem");
@@ -846,7 +914,7 @@ static NSString *PauseDiagnostic(id playback){
     if(PauseCurrentReel(playback,host)){
         [self startInlineForHost:host playback:playback item:item];return;
     }
-    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.6 • Tạm dừng Reel gốc một lần, rồi thử PiP lại. Chỉ dùng tham số Pause đã quan sát.\n%@",PauseDiagnostic(playback)];
+    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.7 • Tạm dừng Reel gốc một lần, rồi thử PiP lại. Chỉ dùng tham số Pause đã quan sát.\n%@",PauseDiagnostic(playback)];
     [self alert:self.lastPiPReport];
 }
 - (void)tap:(UIButton *)sender{
@@ -888,8 +956,10 @@ static NSString *PauseDiagnostic(id playback){
     self.pending=NO;
     if(self.inlinePlayer){
         self.inlineStarted=YES;self.inlinePlaceholder.hidden=NO;self.pipStatus=@"Inline DidStart";
+        atomic_store(&lemAmbientRequests,0);atomic_store(&lemAmbientKept,0);atomic_store(&lemDeactivateRequests,0);
         AVPlayer *player=self.inlinePlayer;
         BOOL audioOK=[self recheckPiPAudio];
+        atomic_store(&lemPiPAudioPolicy,audioOK&&!self.interrupted);
         if(audioOK&&self.inlineRateBeforePiP>0&&!self.interrupted&&player.currentItem.status==AVPlayerItemStatusReadyToPlay&&player.timeControlStatus==AVPlayerTimeControlStatusPaused){
             double d=CMTimeGetSeconds(player.currentItem.duration),t=CMTimeGetSeconds(player.currentTime);
             if(isfinite(t)&&(!isfinite(d)||t<d-.15))[player playImmediatelyAtRate:self.inlineRateBeforePiP];
@@ -915,13 +985,14 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
     if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"])return;
     dispatch_async(dispatch_get_main_queue(),^{
         gManager=[LEMReelsPiPManager new];
+        InstallAudioPolicy();
         InstallPauseObservers();
         NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){InstallPauseObservers();[gManager tick];}];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerWillResign];}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerBackground];}];
         [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[gManager audioCategoryChanged:n];}];
-        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan&&(gManager.nativeViewer||gManager.inlinePlayer)){gManager.interrupted=YES;gManager.lastPiPReport=[gManager viewerReport];}}];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan&&(gManager.nativeViewer||gManager.inlinePlayer)){atomic_store(&lemPiPAudioPolicy,false);gManager.interrupted=YES;gManager.lastPiPReport=[gManager viewerReport];}}];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[gManager viewerForeground];});}];
     });
 }
