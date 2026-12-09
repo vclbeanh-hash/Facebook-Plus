@@ -170,12 +170,20 @@ static NSURL *ReelProgressiveURL(id item){
 @property(nonatomic) BOOL qualitySet;
 @property(nonatomic,strong) AVPlayerViewController *nativeViewer;
 @property(nonatomic) BOOL viewerPiP;
+@property(nonatomic,copy) NSString *priorCategory;
+@property(nonatomic,copy) NSString *priorMode;
+@property(nonatomic) AVAudioSessionCategoryOptions priorOptions;
+@property(nonatomic) BOOL changedAudio;
+@property(nonatomic,copy) NSString *audioStatus;
+@property(nonatomic,copy) NSString *pipStatus;
+@property(nonatomic) BOOL triedBackground;
+@property(nonatomic) BOOL didStartPiP;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 3.2" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -271,6 +279,40 @@ static NSURL *ReelProgressiveURL(id item){
     [self.speedButton setTitle:p?[NSString stringWithFormat:@"%.2g×",p.rate>0?p.rate:1]:@"1×" forState:UIControlStateNormal];
     for(NSInteger i=101;i<=104;i++)((UIButton *)[self.panel.contentView viewWithTag:i]).enabled=p!=nil;
 }
+- (void)prepareViewerAudio{
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    self.audioStatus=@"Chưa thiết lập";
+    self.changedAudio=NO;
+    if([audio.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]||[audio.category isEqualToString:AVAudioSessionCategoryRecord]){
+        self.audioStatus=@"Phiên thu âm/đàm thoại đang dùng; không thay đổi";return;
+    }
+    self.priorCategory=audio.category;self.priorMode=audio.mode;self.priorOptions=audio.categoryOptions;
+    NSError *error=nil;
+    if(![audio.category isEqualToString:AVAudioSessionCategoryPlayback]){
+        if(![audio setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:&error]){
+            self.audioStatus=[NSString stringWithFormat:@"Category lỗi %ld",(long)error.code];return;
+        }
+        self.changedAudio=YES;
+    }
+    self.audioStatus=[audio setActive:YES error:&error]?@"Playback OK":[NSString stringWithFormat:@"Activate lỗi %ld",(long)error.code];
+}
+- (void)restoreViewerAudio{
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    if(self.changedAudio&&self.priorCategory&&[audio.category isEqualToString:AVAudioSessionCategoryPlayback]&&[audio.mode isEqualToString:AVAudioSessionModeMoviePlayback]&&audio.categoryOptions==0){
+        [audio setCategory:self.priorCategory mode:self.priorMode?:AVAudioSessionModeDefault options:self.priorOptions error:NULL];
+    }
+    self.changedAudio=NO;self.priorCategory=nil;self.priorMode=nil;
+}
+- (void)viewerBackground{
+    if(self.nativeViewer&&self.nativeViewer.player.rate>0){self.triedBackground=YES;self.didStartPiP=self.viewerPiP;}
+}
+- (void)viewerForeground{
+    if(!self.triedBackground)return;
+    self.triedBackground=NO;
+    if(self.didStartPiP||self.viewerPiP||!self.nativeViewer)return;
+    NSString *report=[NSString stringWithFormat:@"PiP supported: %@\nBackground audio: %@\nAudio: %@\nDelegate: %@",[AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",[[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"] containsObject:@"audio"]?@"YES":@"NO",self.audioStatus?:@"--",self.pipStatus?:@"Không có sự kiện PiP"];
+    [self alert:report];
+}
 - (void)openNativeViewer{
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     if(!host||!w||!Visible(host,w)||self.nativeViewer)return;
@@ -292,6 +334,9 @@ static NSURL *ReelProgressiveURL(id item){
         AVPlayerViewController *viewer=[AVPlayerViewController new];
         viewer.player=[AVPlayer playerWithURL:fresh];
         viewer.allowsPictureInPicturePlayback=YES;
+        viewer.canStartPictureInPictureAutomaticallyFromInline=YES;
+        strong.pipStatus=@"Chưa nhận delegate";strong.triedBackground=NO;strong.didStartPiP=NO;
+        [strong prepareViewerAudio];
         viewer.showsPlaybackControls=YES;
         viewer.modalPresentationStyle=UIModalPresentationFullScreen;
         viewer.delegate=strong;
@@ -308,9 +353,10 @@ static NSURL *ReelProgressiveURL(id item){
     [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
     [vc presentViewController:a animated:YES completion:nil];
 }
-- (void)playerViewControllerWillStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer)self.viewerPiP=YES;}
-- (void)playerViewController:(AVPlayerViewController *)vc failedToStartPictureInPictureWithError:(NSError *)error{if(vc==self.nativeViewer){self.viewerPiP=NO;}}
-- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=NO;if(!vc.presentingViewController){[vc.player pause];self.nativeViewer=nil;}}}
+- (void)playerViewControllerWillStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"WillStart";}}
+- (void)playerViewControllerDidStartPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=YES;self.didStartPiP=YES;self.pipStatus=@"DidStart";}}
+- (void)playerViewController:(AVPlayerViewController *)vc failedToStartPictureInPictureWithError:(NSError *)error{if(vc==self.nativeViewer){self.viewerPiP=NO;self.didStartPiP=NO;self.pipStatus=[NSString stringWithFormat:@"%@ / %ld",error.domain,(long)error.code];}}
+- (void)playerViewControllerDidStopPictureInPicture:(AVPlayerViewController *)vc{if(vc==self.nativeViewer){self.viewerPiP=NO;if(!vc.presentingViewController){[vc.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}}}
 - (void)playerViewController:(AVPlayerViewController *)vc restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completionHandler{
     if(vc!=self.nativeViewer){completionHandler(NO);return;}
     if(vc.presentingViewController){completionHandler(YES);return;}
@@ -394,7 +440,7 @@ static NSURL *ReelProgressiveURL(id item){
 }
 - (void)tick{
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(self.nativeViewer){if(self.viewerPiP||self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;}
+    if(self.nativeViewer){if(self.viewerPiP||self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}
     UIWindow *w=ActiveWindow();
     UIView *host=w?BestReelHost(w):nil;
     if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];self.host=nil;return;}
@@ -479,5 +525,7 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
         NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){[gManager tick];}];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager closePanel];}];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){[gManager viewerBackground];}];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[gManager viewerForeground];});}];
     });
 }
