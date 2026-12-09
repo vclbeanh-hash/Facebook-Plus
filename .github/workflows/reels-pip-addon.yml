@@ -29,7 +29,9 @@ jobs:
           set -eux
           mkdir -p out
           SDK=/tmp/ios-sdks/iPhoneOS16.5.sdk
-          clang-18 -target arm64-apple-ios15.1 -isysroot "$SDK" --ld-path=/usr/bin/ld64.lld-18 -fobjc-arc -dynamiclib -Os -Wall -Wextra -Wl,-adhoc_codesign -install_name @rpath/LEMReelsPiP.dylib -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework CoreMedia addons/reels-pip/LEMReelsPiP.m -o out/LEMReelsPiP.dylib
+          clang-18 -target arm64-apple-ios15.1 -isysroot "$SDK" -fobjc-arc -fPIC -Os -Wall -Wextra -c addons/reels-pip/LEMReelsPiP.m -o /tmp/LEMReelsPiP.o
+          file /tmp/LEMReelsPiP.o
+          /usr/bin/ld64.lld-18 -arch arm64 -platform_version ios 15.1 16.5 -syslibroot "$SDK" -dylib -adhoc_codesign -install_name @rpath/LEMReelsPiP.dylib -o out/LEMReelsPiP.dylib /tmp/LEMReelsPiP.o -lSystem -lobjc -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework CoreMedia
           file out/LEMReelsPiP.dylib
           llvm-objdump-18 --macho --private-headers out/LEMReelsPiP.dylib
           python3 -c 'import plistlib; plistlib.dump({"Filter":{"Bundles":["com.facebook.Facebook"]}},open("out/LEMReelsPiP.plist","wb"))'
