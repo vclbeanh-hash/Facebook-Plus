@@ -419,12 +419,15 @@ static NSString *PauseDiagnostic(id playback){
 @property(nonatomic) BOOL homeAudioChecked;
 @property(nonatomic) NSUInteger homeCategoryRepairs;
 @property(nonatomic) BOOL audioRepairInProgress;
+@property(nonatomic) float homeResumeRate;
+@property(nonatomic,weak) AVPlayerItem *homeResumeItem;
+@property(nonatomic) BOOL homeResumeAttempted;
 @end
 @implementation LEMReelsPiPManager
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.8" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.9" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -526,12 +529,12 @@ static NSString *PauseDiagnostic(id playback){
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 4.8\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\nAudio guard: %u/%u • Deactivate: %u\n%@",
+    return [NSString stringWithFormat:@"Beta 4.9\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\nAudio guard: %u/%u • Deactivate: %u\n%@",
         [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO",atomic_load(&lemAmbientKept),atomic_load(&lemAmbientRequests),atomic_load(&lemDeactivateRequests),self.backgroundReport?:@"Home: chưa thử"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.8: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.9: chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -613,12 +616,32 @@ static NSString *PauseDiagnostic(id playback){
     BOOL active=self.inlinePlayer?self.controller.isPictureInPictureActive:self.viewerPiP;
     if(!player||!active)return;
     self.homeTransition=YES;self.homeAudioChecked=NO;
+    self.homeResumeRate=player.rate>0?player.rate:0;
+    self.homeResumeItem=player.currentItem;
+    self.homeResumeAttempted=NO;
     [self appendHomeStage:@"Resign"];
     // Preserve the active PiP session even when paused; never force playback.
     if(!self.interrupted){
         self.homeAudioChecked=[self recheckPiPAudio];
         [self appendHomeStage:@"Resign audio"];
     }
+    self.lastPiPReport=[self viewerReport];
+}
+- (void)resumeHomePlaybackOnce{
+    // Only a transition from active playback to paused state on the same owned item.
+    AVPlayer *player=self.inlinePlayer?:self.nativeViewer.player;
+    BOOL active=self.inlinePlayer?self.controller.isPictureInPictureActive:self.viewerPiP;
+    if(!self.homeTransition||self.homeResumeAttempted||!player||!active||self.interrupted||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateBackground||
+       self.homeResumeRate<=0||!self.homeResumeItem||player.currentItem!=self.homeResumeItem)return;
+    self.homeResumeAttempted=YES;
+    if(player.timeControlStatus!=AVPlayerTimeControlStatusPaused||player.rate!=0)return;
+    AVPlayerItem *item=player.currentItem;
+    double d=CMTimeGetSeconds(item.duration),t=CMTimeGetSeconds(player.currentTime);
+    if(item.status!=AVPlayerItemStatusReadyToPlay||!isfinite(t)||t<0||(isfinite(d)&&t>=d-.15))return;
+    if(![self recheckPiPAudio])return;
+    [player playImmediatelyAtRate:self.homeResumeRate];
+    [self appendHomeStage:@"Home resume once"];
     self.lastPiPReport=[self viewerReport];
 }
 - (void)viewerBackground{
@@ -632,6 +655,8 @@ static NSString *PauseDiagnostic(id playback){
             [self appendHomeStage:@"Background audio"];
         }
         self.lastPiPReport=[self viewerReport];
+        // One attempt only, immediately in the background transition callback.
+        if(active)[self resumeHomePlaybackOnce];
     }
     if(self.nativeViewer&&self.nativeViewer.player.rate>0){self.triedBackground=YES;self.didStartPiP=self.viewerPiP;}
 }
@@ -639,6 +664,7 @@ static NSString *PauseDiagnostic(id playback){
     if(self.homeTransition){
         if(self.inlinePlayer||self.nativeViewer){[self appendHomeStage:@"Foreground"];self.lastPiPReport=[self viewerReport];}
         self.homeTransition=NO;self.homeAudioChecked=NO;
+        self.homeResumeRate=0;self.homeResumeItem=nil;self.homeResumeAttempted=YES;
     }
     if(!self.triedBackground)return;
     self.triedBackground=NO;
@@ -894,7 +920,7 @@ static NSString *PauseDiagnostic(id playback){
     if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
     [self closePanel];
     self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;self.inlineRateBeforePiP=0;
-    self.lastPiPReport=@"Beta 4.8 • Direct PiP: đang mở luồng video.";
+    self.lastPiPReport=@"Beta 4.9 • Direct PiP: đang mở luồng video.";
     [self prepareViewerAudio];
     self.inlinePlayer=[AVPlayer playerWithURL:url];
     self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
@@ -918,7 +944,7 @@ static NSString *PauseDiagnostic(id playback){
     [self.inlinePlayer play];[self waitForInlinePiP:p];
 }
 - (void)openInlinePiP{
-    self.lastPiPReport=@"Beta 4.8 • Direct PiP: đã nhấn nút, chưa mở player.";
+    self.lastPiPReport=@"Beta 4.9 • Direct PiP: đã nhấn nút, chưa mở player.";
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     NSString *report=nil;id playback=ReelPlayback(host,&report);
     id item=SafeGet(playback,@"currentVideoPlaybackItem");
@@ -929,7 +955,7 @@ static NSString *PauseDiagnostic(id playback){
     if(PauseCurrentReel(playback,host)){
         [self startInlineForHost:host playback:playback item:item];return;
     }
-    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.8 • Chưa có callsite tương thích trong phiên này. Lướt sang Reel khác hoặc tạm dừng một lần rồi thử lại.\n%@",PauseDiagnostic(playback)];
+    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.9 • Chưa có callsite tương thích trong phiên này. Lướt sang Reel khác hoặc tạm dừng một lần rồi thử lại.\n%@",PauseDiagnostic(playback)];
     [self alert:self.lastPiPReport];
 }
 - (void)tap:(UIButton *)sender{
