@@ -1,4 +1,4 @@
-name: Build Reels PiP Companion
+name: Build Reels Pro (Linux ARM64)
 on:
   push:
     branches: [lem-reels-pip-addon]
@@ -8,24 +8,31 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Xcode SDK
+      - name: Install cross compiler
         run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-      - name: Compile native iOS arm64 dylib
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18
+          clang-18 --version
+          ld64.lld-18 --version
+      - name: Fetch Theos iOS SDK
+        run: |
+          set -eux
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/ios-sdks
+          git -C /tmp/ios-sdks sparse-checkout set iPhoneOS16.5.sdk
+          test -d /tmp/ios-sdks/iPhoneOS16.5.sdk/System/Library/Frameworks/UIKit.framework
+      - name: Compile and validate native ARM64 dylib
         run: |
           set -eux
           mkdir -p out
-          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.1 -fobjc-arc -dynamiclib -Os -Wall -Wextra -install_name @rpath/LEMReelsPiP.dylib -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework CoreMedia addons/reels-pip/LEMReelsPiP.m -o out/LEMReelsPiP.dylib
-          codesign --force --sign - out/LEMReelsPiP.dylib
+          SDK=/tmp/ios-sdks/iPhoneOS16.5.sdk
+          clang-18 -target arm64-apple-ios15.1 -isysroot "$SDK" --ld-path=/usr/bin/ld64.lld-18 -fobjc-arc -dynamiclib -Os -Wall -Wextra -Wl,-adhoc_codesign -install_name @rpath/LEMReelsPiP.dylib -framework UIKit -framework Foundation -framework AVKit -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework CoreMedia addons/reels-pip/LEMReelsPiP.m -o out/LEMReelsPiP.dylib
           file out/LEMReelsPiP.dylib
-          xcrun lipo -archs out/LEMReelsPiP.dylib
-          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict><key>Filter</key><dict><key>Bundles</key><array><string>com.facebook.Facebook</string></array></dict></dict></plist>' > out/LEMReelsPiP.plist
-          plutil -lint out/LEMReelsPiP.plist
+          llvm-objdump-18 --macho --private-headers out/LEMReelsPiP.dylib
+          python3 -c 'import plistlib; plistlib.dump({"Filter":{"Bundles":["com.facebook.Facebook"]}},open("out/LEMReelsPiP.plist","wb"))'
       - uses: actions/upload-artifact@v4
         with:
           name: LEM-Reels-PiP-Companion
