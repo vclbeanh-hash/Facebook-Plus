@@ -136,6 +136,36 @@ static AVPlayerLayer *CurrentLayer(UIView *host, NSUInteger *nativeCount, NSUInt
     }
     return best;
 }
+// Reels Pro 2.0 B1: detect only a unique, visible, actively playing native video.
+static UIView *NormalVideoHost(UIWindow *w){
+    if(!w)return nil;
+    NSMutableArray<UIView *> *q=[NSMutableArray arrayWithObject:w];
+    UIView *found=nil;AVPlayer *owner=nil;NSUInteger count=0;
+    while(q.count&&count++<kMaxViews){
+        UIView *v=q.lastObject;[q removeLastObject];
+        if(v.hidden||v.alpha<.05||[NSStringFromClass(v.class) isEqualToString:@"LEMInlineReelSurface"])continue;
+        if([v.layer isKindOfClass:AVPlayerLayer.class]&&Visible(v,w)){
+            AVPlayerLayer *layer=(AVPlayerLayer *)v.layer;AVPlayer *p=layer.player;
+            CGRect f=CGRectIntersection([v convertRect:v.bounds toView:w],w.bounds);
+            if(p.rate>0&&layer.readyForDisplay&&p.currentItem.status==AVPlayerItemStatusReadyToPlay&&f.size.width>=150&&f.size.height>=120){
+                if(owner&&owner!=p)return nil;owner=p;found=v;
+            }
+        }
+        [q addObjectsFromArray:v.subviews];
+    }
+    return found;
+}
+static NSString *const LEMSpeedKey=@"lem.reels2.speed";
+static NSString *const LEMLoopKey=@"lem.reels2.loop";
+static NSString *const LEMVolumeKey=@"lem.reels2.volume";
+static float LEMSavedSpeed(void){
+    float r=[NSUserDefaults.standardUserDefaults floatForKey:LEMSpeedKey];
+    return isfinite(r)&&r>=.25&&r<=3?r:1;
+}
+static float LEMSavedVolume(void){
+    id value=[NSUserDefaults.standardUserDefaults objectForKey:LEMVolumeKey];
+    return [value isKindOfClass:NSNumber.class]?MAX(0,MIN(1,[value floatValue])):1;
+}
 static UIWindow *ActiveWindow(void){
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
         if(scene.activationState!=UISceneActivationStateForegroundActive||![scene isKindOfClass:UIWindowScene.class])continue;
@@ -376,6 +406,14 @@ static NSString *PauseDiagnostic(id playback){
 @property(nonatomic) NSUInteger lastNative;
 @property(nonatomic) NSUInteger lastSample;
 @property(nonatomic,strong) UIButton *proButton;
+@property(nonatomic,strong) UIButton *optionsButton;
+@property(nonatomic) BOOL normalVideo;
+@property(nonatomic) BOOL loopSeeking;
+@property(nonatomic,weak) AVPlayerItem *loopItem;
+@property(nonatomic) CGPoint gestureStart;
+@property(nonatomic) float gestureVolume;
+@property(nonatomic) double gestureTime;
+@property(nonatomic,weak) AVPlayerItem *gestureItem;
 @property(nonatomic,strong) UIVisualEffectView *panel;
 @property(nonatomic,strong) UISlider *seekBar;
 @property(nonatomic,strong) UILabel *timeLabel;
@@ -428,7 +466,7 @@ static NSString *PauseDiagnostic(id playback){
 - (void)alert:(NSString *)message{
     UIViewController *p=Presenter(ActiveWindow());
     if(!p||!p.viewIfLoaded.window||p.presentedViewController)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • Beta 4.9" message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro • 2.0 B1 (PiP 4.9)" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
@@ -460,6 +498,87 @@ static NSString *PauseDiagnostic(id playback){
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
+- (void)applyOwnedOptions:(AVPlayer *)p{
+    if(!p)return;
+    p.volume=LEMSavedVolume();
+    SEL sel=NSSelectorFromString(@"setDefaultRate:");
+    if([p respondsToSelector:sel]){
+        Method m=class_getInstanceMethod(p.class,sel);char arg[16]={0};
+        if(m&&method_getNumberOfArguments(m)==3){method_getArgumentType(m,2,arg,sizeof(arg));if(arg[0]=='f')((void(*)(id,SEL,float))objc_msgSend)(p,sel,LEMSavedSpeed());}
+    }
+}
+- (void)repeatOwnedVideo:(NSNotification *)note{
+    if(![NSUserDefaults.standardUserDefaults boolForKey:LEMLoopKey]||self.interrupted||self.loopSeeking)return;
+    AVPlayer *p=self.inlinePlayer?:self.nativeViewer.player;
+    AVPlayerItem *item=p.currentItem;
+    if(!p||!item||note.object!=item||item.status!=AVPlayerItemStatusReadyToPlay)return;
+    BOOL active=self.inlinePlayer?self.controller.isPictureInPictureActive:(self.viewerPiP||self.nativeViewer.viewIfLoaded.window!=nil);
+    if(!active)return;
+    double d=CMTimeGetSeconds(item.duration);if(!isfinite(d)||d<=0)return;
+    self.loopSeeking=YES;self.loopItem=item;
+    __weak typeof(self) weakSelf=self;__weak AVPlayer *weakPlayer=p;__weak AVPlayerItem *weakItem=item;
+    [p seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished){
+        dispatch_async(dispatch_get_main_queue(),^{
+            typeof(self) strong=weakSelf;AVPlayer *player=weakPlayer;AVPlayerItem *same=weakItem;
+            if(!strong||strong.loopItem!=same)return;
+            strong.loopSeeking=NO;strong.loopItem=nil;
+            BOOL stillActive=strong.inlinePlayer?strong.controller.isPictureInPictureActive:(strong.viewerPiP||strong.nativeViewer.viewIfLoaded.window!=nil);
+            if(finished&&same&&player.currentItem==same&&player==(strong.inlinePlayer?:strong.nativeViewer.player)&&stillActive&&!strong.interrupted&&[NSUserDefaults.standardUserDefaults boolForKey:LEMLoopKey])
+                [player playImmediatelyAtRate:LEMSavedSpeed()];
+        });
+    }];
+}
+- (void)options:(UIButton *)sender{
+    UIViewController *vc=Presenter(ActiveWindow());if(!vc||vc.presentedViewController)return;
+    BOOL loop=[NSUserDefaults.standardUserDefaults boolForKey:LEMLoopKey];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Reels Pro 2.0 • B1" message:[NSString stringWithFormat:@"Tốc độ lưu: %.2g× • Âm lượng: %.0f%%\nLặp video: %@\nÁp dụng cho trình phát riêng và PiP Reels. Video thường: thử nghiệm AVPlayerLayer native.",LEMSavedSpeed(),LEMSavedVolume()*100,loop?@"Bật":@"Tắt"] preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    [a addAction:[UIAlertAction actionWithTitle:@"Tốc độ mặc định" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf defaultSpeedMenu];});}]];
+    [a addAction:[UIAlertAction actionWithTitle:loop?@"Tắt lặp video":@"Bật lặp video" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){[NSUserDefaults.standardUserDefaults setBool:!loop forKey:LEMLoopKey];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Âm lượng trình phát riêng" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf volumeMenu];});}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView=sender;a.popoverPresentationController.sourceRect=sender.bounds;
+    [vc presentViewController:a animated:YES completion:nil];
+}
+- (void)defaultSpeedMenu{
+    UIViewController *vc=Presenter(ActiveWindow());if(!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Ghi nhớ tốc độ" message:@"Áp dụng khi mở trình phát riêng hoặc PiP Reels lần tiếp theo." preferredStyle:UIAlertControllerStyleAlert];
+    for(NSNumber *n in @[@.5,@.75,@1,@1.25,@1.5,@2,@2.5,@3]){
+        [a addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@×",n] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){[NSUserDefaults.standardUserDefaults setFloat:n.floatValue forKey:LEMSpeedKey];}]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
+- (void)volumeMenu{
+    UIViewController *vc=Presenter(ActiveWindow());if(!vc||vc.presentedViewController)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Âm lượng riêng" message:@"Không thay đổi âm lượng hệ thống." preferredStyle:UIAlertControllerStyleAlert];
+    for(NSNumber *n in @[@0,@.25,@.5,@.75,@1]){
+        [a addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%.0f%%",n.floatValue*100] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){[NSUserDefaults.standardUserDefaults setFloat:n.floatValue forKey:LEMVolumeKey];}]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
+- (void)panVideoControls:(UIPanGestureRecognizer *)g{
+    AVPlayer *p=[self visiblePlayer];AVPlayerItem *item=p.currentItem;
+    if(g.state==UIGestureRecognizerStateBegan){
+        self.gestureItem=item;self.gestureTime=CMTimeGetSeconds(p.currentTime);self.gestureVolume=p.volume;return;
+    }
+    if(!item||item!=self.gestureItem)return;
+    CGPoint d=[g translationInView:g.view];
+    if(g.state==UIGestureRecognizerStateChanged&&fabs(d.y)>fabs(d.x)){
+        p.volume=MAX(0,MIN(1,self.gestureVolume-d.y/100));
+        self.timeLabel.text=[NSString stringWithFormat:@"Âm lượng %.0f%%",p.volume*100];
+    }
+    if(g.state==UIGestureRecognizerStateEnded){
+        if(fabs(d.x)>=fabs(d.y)&&fabs(d.x)>8){
+            double duration=CMTimeGetSeconds(item.duration);
+            if(isfinite(duration)&&duration>0&&isfinite(self.gestureTime))
+                [p seekToTime:CMTimeMakeWithSeconds(MAX(0,MIN(duration,self.gestureTime+d.x/5)),600)];
+        }
+        self.gestureItem=nil;[self updatePanel];
+    }
+    if(g.state==UIGestureRecognizerStateCancelled||g.state==UIGestureRecognizerStateFailed){self.gestureItem=nil;[self updatePanel];}
+}
 - (void)restoreQuality{
     AVPlayerItem *item=self.qualityItem;
     if(item&&self.qualitySet&&fabs(item.preferredPeakBitRate-self.qualityCap)<1)
@@ -484,6 +603,8 @@ static NSString *PauseDiagnostic(id playback){
     panel.contentView.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.15];
     self.timeLabel=[UILabel new];self.timeLabel.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium];
     self.timeLabel.textColor=UIColor.whiteColor;self.timeLabel.textAlignment=NSTextAlignmentCenter;
+    self.timeLabel.userInteractionEnabled=YES;
+    [self.timeLabel addGestureRecognizer:[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(panVideoControls:)]];
     self.seekBar=[UISlider new];self.seekBar.minimumValue=0;self.seekBar.maximumValue=1;
     self.seekBar.minimumTrackTintColor=UIColor.whiteColor;self.seekBar.maximumTrackTintColor=[UIColor.whiteColor colorWithAlphaComponent:.25];
     [self.seekBar addTarget:self action:@selector(seekDown:) forControlEvents:UIControlEventTouchDown];
@@ -530,12 +651,12 @@ static NSString *PauseDiagnostic(id playback){
     AVAudioSession *audio=AVAudioSession.sharedInstance;
     id modes=[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
     BOOL background=[modes isKindOfClass:NSArray.class]&&[modes containsObject:@"audio"];
-    return [NSString stringWithFormat:@"Beta 4.9\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\nAudio guard: %u/%u • Deactivate: %u\n%@",
+    return [NSString stringWithFormat:@"2.0 B1 (PiP 4.9)\nPiP supported: %@ • Background audio: %@\nDelegate: %@\nAudio: %@ / %@\nItem: %ld • TimeControl: %ld • Rate: %.2f\nBuffer empty: %@ • likelyToKeepUp: %@\nError: %@ / %ld\nInterrupted: %@\nAudio guard: %u/%u • Deactivate: %u\n%@",
         [AVPictureInPictureController isPictureInPictureSupported]?@"YES":@"NO",background?@"YES":@"NO",self.pipStatus?:@"--",self.audioStatus?:@"--",audio.category,(long)item.status,(long)p.timeControlStatus,p.rate,item.isPlaybackBufferEmpty?@"YES":@"NO",item.isPlaybackLikelyToKeepUp?@"YES":@"NO",item.error.domain?:p.error.domain?:@"--",(long)(item.error?:p.error).code,self.interrupted?@"YES":@"NO",atomic_load(&lemAmbientKept),atomic_load(&lemAmbientRequests),atomic_load(&lemDeactivateRequests),self.backgroundReport?:@"Home: chưa thử"];
 }
 - (void)showPiPReport:(UILongPressGestureRecognizer *)gesture{
     if(gesture.state!=UIGestureRecognizerStateBegan)return;
-    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"Beta 4.9: chưa thử PiP."];
+    [self alert:(self.nativeViewer||self.inlinePlayer)?[self viewerReport]:self.lastPiPReport?:@"2.0 B1 (PiP 4.9): chưa thử PiP."];
 }
 - (void)prepareViewerAudio{
     AVAudioSession *audio=AVAudioSession.sharedInstance;
@@ -692,6 +813,7 @@ static NSString *PauseDiagnostic(id playback){
         [strong closePanel];
         AVPlayerViewController *viewer=[AVPlayerViewController new];
         viewer.player=[AVPlayer playerWithURL:fresh];
+        [strong applyOwnedOptions:viewer.player];
         viewer.player.automaticallyWaitsToMinimizeStalling=YES;
         if([viewer.player respondsToSelector:@selector(setAudiovisualBackgroundPlaybackPolicy:)])viewer.player.audiovisualBackgroundPlaybackPolicy=AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
         strong.backgroundReport=nil;strong.homeCategoryRepairs=0;strong.audioRepairInProgress=NO;
@@ -749,6 +871,7 @@ static NSString *PauseDiagnostic(id playback){
 - (void)toggle:(UIButton *)sender{
     if(self.expanded){[self closePanel];return;}
     if(![self visiblePlayer]){
+        if(self.normalVideo){[self alert:@"Video thường chưa có trình phát native tương thích."];return;}
         [self openNativeViewer];return;
     }
     self.expanded=YES;[self makePanel];[self tick];
@@ -825,9 +948,13 @@ static NSString *PauseDiagnostic(id playback){
     if(self.inlinePlayer&&self.controller){if(self.controller.isPictureInPictureActive){self.lastPiPReport=[self viewerReport];}if(self.pending)return;}
     if(self.nativeViewer){if(self.viewerPiP){self.lastPiPReport=[self viewerReport];return;}if(self.nativeViewer.presentingViewController||self.nativeViewer.viewIfLoaded.window)return;[self.nativeViewer.player pause];self.nativeViewer=nil;[self restoreViewerAudio];}
     UIWindow *w=ActiveWindow();
-    UIView *host=w?BestReelHost(w):nil;
-    visiblePauseOwner=host?ReelPlayback(host,NULL):nil;
-    if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];self.host=nil;return;}
+    UIView *reel=w?BestReelHost(w):nil;
+    UIView *host=reel;
+    // Never replace the proven Reels path or infer a private regular-video decoder.
+    if(!host&&!self.inlinePlayer&&!self.controller)host=NormalVideoHost(w);
+    self.normalVideo=host!=nil&&reel==nil;
+    visiblePauseOwner=reel?ReelPlayback(reel,NULL):nil;
+    if(!host){[self closePanel];[self.button removeFromSuperview];[self.proButton removeFromSuperview];[self.optionsButton removeFromSuperview];self.host=nil;return;}
     if(self.host&&self.host!=host)[self closePanel];
     if(!self.button){
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -851,6 +978,10 @@ static NSString *PauseDiagnostic(id playback){
     if(self.proButton.superview!=host){[self.proButton removeFromSuperview];[host addSubview:self.proButton];}
     self.proButton.frame=CGRectMake(pos.x+44,pos.y,48,38);
     self.proButton.hidden=self.button.hidden;
+    if(!self.optionsButton){self.optionsButton=[self control:@"2.0" action:@selector(options:)];self.optionsButton.accessibilityLabel=@"Reels Pro 2.0 tùy chọn";}
+    if(self.optionsButton.superview!=host){[self.optionsButton removeFromSuperview];[host addSubview:self.optionsButton];}
+    self.optionsButton.frame=CGRectMake(pos.x+98,pos.y,42,38);self.optionsButton.hidden=self.button.hidden;
+    [host bringSubviewToFront:self.optionsButton];
     if(self.expanded&&!self.button.hidden){
         CGFloat width=MIN(330,visible.size.width-28);
         if(width<180){[self closePanel];return;}
@@ -864,6 +995,7 @@ static NSString *PauseDiagnostic(id playback){
     if(!self.inlinePlayer&&!self.inlineSurface)return;
     self.lastPiPReport=[self viewerReport];
     atomic_store(&lemPiPAudioPolicy,false);
+    self.loopSeeking=NO;self.loopItem=nil;
     [self.inlinePlayer pause];
     self.inlineSurface.videoLayer.player=nil;
     [self.inlinePlaceholder removeFromSuperview];
@@ -921,9 +1053,10 @@ static NSString *PauseDiagnostic(id playback){
     if(!url||!overlay){[self alert:@"Không có luồng video trực tiếp hoặc vùng Reel tương thích. Dùng PRO để mở trình phát riêng."];return;}
     [self closePanel];
     self.pipStatus=@"Inline chuẩn bị";self.interrupted=NO;self.inlineRateBeforePiP=0;
-    self.lastPiPReport=@"Beta 4.9 • Direct PiP: đang mở luồng video.";
+    self.lastPiPReport=@"2.0 B1 (PiP 4.9) • Direct PiP: đang mở luồng video.";
     [self prepareViewerAudio];
     self.inlinePlayer=[AVPlayer playerWithURL:url];
+    [self applyOwnedOptions:self.inlinePlayer];
     self.inlinePlayer.automaticallyWaitsToMinimizeStalling=YES;
     if([self.inlinePlayer respondsToSelector:@selector(setAudiovisualBackgroundPlaybackPolicy:)])self.inlinePlayer.audiovisualBackgroundPlaybackPolicy=AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
     self.backgroundReport=nil;self.homeTransition=NO;self.homeAudioChecked=NO;self.homeCategoryRepairs=0;self.audioRepairInProgress=NO;
@@ -942,10 +1075,10 @@ static NSString *PauseDiagnostic(id playback){
     self.controller=p;self.layer=surface.videoLayer;self.pending=YES;
     self.inlineDeadline=NSProcessInfo.processInfo.systemUptime+12;
     self.button.hidden=YES;self.proButton.hidden=YES;
-    [self.inlinePlayer play];[self waitForInlinePiP:p];
+    [self.inlinePlayer playImmediatelyAtRate:LEMSavedSpeed()];[self waitForInlinePiP:p];
 }
 - (void)openInlinePiP{
-    self.lastPiPReport=@"Beta 4.9 • Direct PiP: đã nhấn nút, chưa mở player.";
+    self.lastPiPReport=@"2.0 B1 (PiP 4.9) • Direct PiP: đã nhấn nút, chưa mở player.";
     UIView *host=self.host;UIWindow *w=ActiveWindow();
     NSString *report=nil;id playback=ReelPlayback(host,&report);
     id item=SafeGet(playback,@"currentVideoPlaybackItem");
@@ -956,7 +1089,7 @@ static NSString *PauseDiagnostic(id playback){
     if(PauseCurrentReel(playback,host)){
         [self startInlineForHost:host playback:playback item:item];return;
     }
-    self.lastPiPReport=[NSString stringWithFormat:@"Beta 4.9 • Chưa có callsite tương thích trong phiên này. Lướt sang Reel khác hoặc tạm dừng một lần rồi thử lại.\n%@",PauseDiagnostic(playback)];
+    self.lastPiPReport=[NSString stringWithFormat:@"2.0 B1 (PiP 4.9) • Chưa có callsite tương thích trong phiên này. Lướt sang Reel khác hoặc tạm dừng một lần rồi thử lại.\n%@",PauseDiagnostic(playback)];
     [self alert:self.lastPiPReport];
 }
 - (void)tap:(UIButton *)sender{
@@ -970,6 +1103,7 @@ static NSString *PauseDiagnostic(id playback){
     AVPlayerLayer *layer=CurrentLayer(host,&native,&sample);
     self.lastNative=native;self.lastSample=sample;
     if(!layer){
+        if(self.normalVideo){[self alert:@"Video thường chưa có AVPlayerLayer tương thích. Dùng UI Inspector để báo cáo."];return;}
         [self openInlinePiP];return;
     }
     [self closePanel];
@@ -1028,6 +1162,7 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
     dispatch_async(dispatch_get_main_queue(),^{
         gManager=[LEMReelsPiPManager new];
         LEMProfileLabStart();
+        [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[gManager repeatOwnedVideo:n];}];
         InstallAudioPolicy();
         InstallPauseObservers();
         NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){InstallPauseObservers();[gManager tick];}];
