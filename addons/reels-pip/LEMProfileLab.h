@@ -129,6 +129,19 @@ static NSString *LEMProfileNumber(NSInteger value){
     // Hit-test after removing the shield; the original gesture is consumed.
     self.labButton.hidden=YES;UIView *hit=[w hitTest:pt withEvent:nil];self.labButton.hidden=NO;
     if(!hit||hit==w)return;
+    // UILabel and other text views often disable hit testing. Inspect geometric descendants too.
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:hit];
+    UIView *best=hit;CGFloat bestArea=CGFLOAT_MAX;NSUInteger visited=0;
+    while(queue.count&&visited++<400){
+        UIView *v=queue.lastObject;[queue removeLastObject];
+        if(v.hidden||v.alpha<.05)continue;
+        CGRect f=[v convertRect:v.bounds toView:w];
+        if(!CGRectContainsPoint(f,pt))continue;
+        CGFloat area=f.size.width*f.size.height;
+        if(area>0&&area<bestArea){best=v;bestArea=area;}
+        [queue addObjectsFromArray:v.subviews];
+    }
+    hit=best;
     [self clearSelection];self.selected=hit;
     CGRect r=[hit convertRect:hit.bounds toView:w];
     NSMutableArray *chain=[NSMutableArray new];
@@ -160,9 +173,8 @@ static NSString *LEMProfileNumber(NSInteger value){
 - (void)editCounts{
     UIViewController *vc=LEMProfilePresenter(self.window);if(!vc||vc.presentedViewController)return;
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Profile Customizer • Mô phỏng" message:@"Số liệu thật không thay đổi. Bản xem thử có nhãn MÔ PHỎNG." preferredStyle:UIAlertControllerStyleAlert];
-    for(NSNumber *n in @[@(self.followers),@(self.following)]){
-        [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeNumberPad;f.text=n.stringValue;}];
-    }
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeNumberPad;f.placeholder=@"Người theo dõi";f.text=@(self.followers).stringValue;}];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.keyboardType=UIKeyboardTypeNumberPad;f.placeholder=@"Đang theo dõi";f.text=@(self.following).stringValue;}];
     __weak typeof(self) weakSelf=self;
     [a addAction:[UIAlertAction actionWithTitle:@"Lưu mô phỏng" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         weakSelf.followers=(NSInteger)MAX(0,MIN(999999999,a.textFields[0].text.longLongValue));
@@ -177,7 +189,7 @@ static NSString *LEMProfileNumber(NSInteger value){
     NSString *message=[NSString stringWithFormat:@"MÔ PHỎNG\n%@ người theo dõi · %@ đang theo dõi\n%lu mẫu UI • Không sửa số liệu thật",LEMProfileNumber(self.followers),LEMProfileNumber(self.following),(unsigned long)self.samples.count];
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"LEM Profile Lab 1.0" message:message preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf=self;
-    [a addAction:[UIAlertAction actionWithTitle:@"Nhận diện UI (chạm số follower)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){[weakSelf arm];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Nhận diện UI (chạm số follower)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf arm];});}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Chỉnh số mô phỏng" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf editCounts];});}]];
     [a addAction:[UIAlertAction actionWithTitle:self.previewEnabled?@"Tắt bản xem thử":@"Bật bản xem thử" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){weakSelf.previewEnabled=!weakSelf.previewEnabled;[weakSelf updatePreview];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Xuất log UI (.txt)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weakSelf exportLog];});}]];
