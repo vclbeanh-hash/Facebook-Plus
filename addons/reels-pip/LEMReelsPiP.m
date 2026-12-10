@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "LEMProfileLab.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1026,6 +1027,7 @@ __attribute__((constructor)) static void LEMPiPBoot(void){
     if(![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.facebook.Facebook"])return;
     dispatch_async(dispatch_get_main_queue(),^{
         gManager=[LEMReelsPiPManager new];
+        LEMProfileLabStart();
         InstallAudioPolicy();
         InstallPauseObservers();
         NSTimer *timer=[NSTimer timerWithTimeInterval:.8 repeats:YES block:^(__unused NSTimer *t){InstallPauseObservers();[gManager tick];}];
